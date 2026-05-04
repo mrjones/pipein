@@ -1,0 +1,211 @@
+# Project Plan
+
+> Read this file at the start of every session. See `CLAUDE.md` for the working agreement.
+
+## What we're building
+
+A personal TODO app — single-user (the author), highly customized to personal preference, not for distribution. Two parallel goals:
+
+1. Build the app and use it daily.
+2. Experiment with this disciplined "vibe coding" workflow.
+
+### Core thesis
+
+Most TODO apps fail because the friction of *capturing* a task is too high — so the user reverts to scraps of paper. This app is built around two ideas:
+
+- **(A) Capture is frictionless and contextual.** Many input paths (text, email-forward, share-sheet, voice, fast-launch) so an idea goes from head to app in hundreds of milliseconds. No metadata required at capture time.
+- **(B) Curation is asynchronous.** Frictionless capture means low-quality input. All captures land in an **Inbox** for later processing. The user curates inbox items at a calm moment — refining text, splitting/dropping, attaching to a list, setting due dates.
+- **(C) Lists & tasks are conventional.** Once curated, items become tasks on user-managed lists, with due dates and "done" state. The app can aggregate and surface upcoming due tasks.
+- **(D) Long-tail features come later.** Recurring tasks, calendar integration, LLM-assisted curation, etc. are explicitly deferred until the core loop works.
+
+## Concepts
+
+### Inbox item
+A raw capture. Has minimal structure. Lives in the Inbox until processed.
+
+- Produces **0..N tasks** when curated (an email about a party might create both "buy gift" and "attend party"; some captures get dropped entirely).
+- Each task created from an inbox item links back to it, so the original raw content is reachable for context.
+- The Inbox is a **first-class concept**, not a default list.
+
+### Task
+A concrete actionable item, attached to exactly one list. Has a title, optional metadata, a done state, and an ordered position within its list.
+
+### List
+A user-named collection of tasks. Flat (no nesting, no tags) for now. Tasks within a list are user-orderable.
+
+## Schemas (product-level, not implementation)
+
+### Inbox item
+- `id`
+- `created_at`
+- `source` — enum: `text` | `email` | `share` | `voice` (MVP only populates `text`, but the field exists)
+- `raw_content` — the captured text/blob
+- `status` — `unprocessed` | `processed`. (We previously had a third `dropped` state; it was coalesced into `processed` since the two were functionally identical from the UI's perspective. "Processed" now covers both "I curated this into tasks" and "I read it, no task needed.")
+
+### Task
+- `id`
+- `title` (required)
+- `description` (optional)
+- `due_date` (optional)
+- `list_id` — which list this task belongs to
+- `done` (bool)
+- `created_at`
+- `done_at`
+- `origin_inbox_id` (optional) — link back to the inbox item that produced it
+- ordering within a list — *placement of this field (on the task vs. a join table) is an implementation question, deferred*
+
+### List
+- `id`
+- `name`
+
+**Deferred for post-MVP:** priority, tags, source_image, source_audio, recurring, snooze, list ordering, list nesting/grouping.
+
+## Architecture
+
+### Shape
+Client-server. One server, one SQLite file, one web frontend. No SPA, no separate API/UI build pipelines. Native Android client is post-MVP; web works on phone + laptop in the meantime.
+
+### Stack
+- **Runtime:** Bun. Runs TypeScript directly, ships SQLite (`bun:sqlite`) and an HTTP server built-in. No bundler/transpiler step on the server.
+- **Server framework:** Hono with JSX templates. Routes return server-rendered HTML.
+- **Storage:** SQLite, single file under `data/`. We start here and only revisit if a real need (e.g., Postgres-only feature) emerges.
+- **Frontend interactivity:** HTMX. Server returns HTML fragments; client swaps them in. No SPA, no client-side framework, no JSON API for the UI.
+- **Drag-to-reorder:** Sortable.js, loaded as a single `<script>` tag from `public/`.
+- **Client build step:** none. Static assets (htmx, sortable, css) are served straight from `public/`.
+
+### Repo layout (monorepo)
+```
+/
+├── CLAUDE.md
+├── PLAN.md
+├── package.json
+├── tsconfig.json
+├── server.ts            # entry point
+├── src/
+│   ├── routes/          # HTTP handlers
+│   ├── views/           # JSX templates returning HTML
+│   └── db/              # schema + queries
+├── public/              # htmx.min.js, sortable.min.js, css
+└── data/                # sqlite file (gitignored)
+```
+
+### Deployment
+- **Host:** this machine (`linode.mrjon.es`).
+- **Port:** **16916**, exposed publicly over plain HTTP for MVP.
+- **Process:** systemd unit running `bun server.ts`. (`tmux` acceptable as a pre-systemd stopgap.)
+- **TLS:** not in MVP. Will be added (likely via Caddy as a reverse proxy) before the app is trusted with anything sensitive.
+- **Auth:** not in MVP. Same caveat as TLS — the user has committed not to put anything sensitive in until both are in place.
+- **Backups:** deferred. SQLite file is one `cp` away whenever we want one.
+
+### Data model (concrete SQL)
+
+```sql
+CREATE TABLE lists (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  name        TEXT    NOT NULL,
+  created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE inbox_items (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  source       TEXT    NOT NULL CHECK (source IN ('text','email','share','voice')),
+  raw_content  TEXT    NOT NULL,
+  status       TEXT    NOT NULL CHECK (status IN ('unprocessed','processed','dropped'))
+                       DEFAULT 'unprocessed',
+  created_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+  processed_at TEXT
+);
+
+CREATE TABLE tasks (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  list_id          INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+  title            TEXT    NOT NULL,
+  description      TEXT,
+  due_date         TEXT,                       -- ISO 'YYYY-MM-DD', nullable
+  done             INTEGER NOT NULL DEFAULT 0, -- 0/1
+  done_at          TEXT,                       -- set when done flips to 1
+  position         REAL    NOT NULL,           -- ordering within list_id
+  origin_inbox_id  INTEGER REFERENCES inbox_items(id) ON DELETE SET NULL,
+  created_at       TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX idx_tasks_list   ON tasks(list_id, position);
+CREATE INDEX idx_tasks_done   ON tasks(list_id, done, done_at);
+CREATE INDEX idx_inbox_status ON inbox_items(status, created_at);
+```
+
+#### Reasoning
+
+- **`position` on `tasks`, not a join table.** A task belongs to exactly one list, so a join table would model a many-to-many that doesn't exist.
+- **`position REAL`.** Drag-to-reorder is cheap: insert between `1.0` and `2.0` as `1.5`. After many moves we run a periodic "renormalize" that rewrites positions for one list — runs on demand, not in the hot path.
+- **Times as ISO-8601 `TEXT`** (UTC, via `datetime('now')`). Sorts correctly, human-readable in the sqlite CLI. No epoch integers.
+- **`due_date` is a date string `YYYY-MM-DD`**, no time component — due dates are calendar dates, sidesteps timezone confusion.
+- **`done INTEGER 0/1`** because SQLite has no real boolean.
+- **`done_at`** is set when `done` flips 0→1, cleared if it flips back. Powers a "recently completed" view if a list accumulates too many done tasks.
+- **`ON DELETE CASCADE` on `tasks.list_id`**: deleting a list deletes its tasks.
+- **`ON DELETE SET NULL` on `tasks.origin_inbox_id`**: surviving tasks just lose the back-pointer if the inbox item is hard-deleted. (Normal flow uses `status='dropped'`, not deletion.)
+- **No `updated_at`, no soft-delete, no list-name uniqueness.** YAGNI; revisit if a real need shows up. Renaming a list is safe — tasks reference `id`, not `name`.
+- **`raw_content` is `TEXT`** for MVP. Audio/image captures will need a different column or a separate table; deferred.
+
+### Testing
+
+We rely on **integration tests** as the primary safety net (with unit tests as a fine-grained complement when useful).
+
+- **Runner:** `bun test`. Test files in `tests/*.test.ts`.
+- **Drive the real app:** tests call `app.request(path, init)` — Hono's in-process equivalent of curl. Real routes, real SQL, real HTML rendering, no network round-trip. A small `tests/boot.test.ts` does spin up `Bun.serve` on a random port to verify the actual boot path.
+- **DB isolation:** `tests/setup.ts` (loaded via `bunfig.toml`'s `preload`) creates a tempdir SQLite file before any imports run; `resetDb()` truncates all tables in `beforeEach`.
+- **Helpers:** `tests/helpers.ts` exposes `postForm`, `get`, `getText`, `resetDb`.
+- **Discipline:** every behavior change ships with a test. See the "Testing rule" in `CLAUDE.md`. The current suite has already caught one UI bug ("show completed" link visibility) — keep that signal alive.
+
+### Navigation & layout
+
+- **Routes:** `/` redirects to `/inbox`. The inbox is the conceptual home. List management lives at `/lists` (create, delete, reorder). Individual lists at `/lists/:id`. Edit task at `/tasks/:id/edit`. Process inbox item at `/inbox/:id`. Cross-list due-date view at `/due`.
+- **Chrome on every page:**
+  - **Global capture bar** (sticky at top, full-width). Always visible — central to the "frictionless capture" thesis. After submit, redirects back to the originating page (via `Referer`), so capture never yanks the user out of context.
+  - **Sidenav (desktop)** on the left: brand, inbox link with unprocessed badge, list of lists in their stored order, "manage lists" subtle link at the bottom. Active page is highlighted.
+  - **Mobile (<768px):** sidenav becomes a drawer (slides in from the left, with backdrop). A topbar shows the inbox link with badge + a hamburger button that toggles the drawer. Inbox stays one tap away on every page.
+- **Active highlighting:** the current path matches `activePath` passed by each route handler. Sub-pages map up: `/inbox/:id` → highlights inbox; `/lists/:id` → highlights that list; `/tasks/:id/edit` → highlights the parent list.
+- **Crumbs:** dropped on most pages (sidenav makes them redundant). Kept on `/inbox/:id` (process page) since processing is a sub-flow not in the nav.
+
+### Why these choices (short version)
+- **Bun over Node:** removes the TS toolchain and SQLite-driver setup; one less thing to fight.
+- **HTMX over SPA framework:** for a single-user list app, the server-rendered + fragment-swap model is dramatically simpler to build and maintain. The places HTMX struggles (heavy interactive UIs) aren't where this app lives.
+- **SQLite over Postgres:** zero ops, plenty of capacity for a single user.
+- **This machine over GKE:** GKE's cognitive overhead has been explicitly named as a cost; matches the personal-app ethos.
+
+## MVP scope
+
+Smallest version the author will actually use daily:
+
+- [done] Text-based capture: `/inbox` page with a textarea; `POST /inbox` creates an `inbox_items` row with `source='text'`, `status='unprocessed'`. Home page shows an inbox link with unprocessed badge.
+- [done] Inbox view: `/inbox` lists unprocessed items; each links to its process page and offers drop/delete actions.
+- [done] Inbox processing: `/inbox/:id` shows raw content + tasks already created from this item + form to add another (title, list dropdown, optional due date). Each created task is a real, live task linked via `origin_inbox_id`. Three buttons in this order: **add task and mark processed** (`POST /inbox/:id/tasks?finish=1`), **add task (don't mark processed)** (`POST /inbox/:id/tasks`), **mark processed (no task)** (`POST /inbox/:id/process`). Naturally supports 0..N tasks per inbox item.
+- [in progress] Multiple user-managed lists. **Done so far:** create + delete via HTMX home page; drag-to-reorder via Sortable.js, persisted to `lists.position` (REAL, like tasks). **Remaining:** rename.
+- [done] Task on a list. Create (title), toggle done, delete, edit (title/description/due_date) at `/tasks/:id/edit`. Due dates render as a badge on the row.
+- [done] Reorder tasks within a list. Drag handle on each row; `POST /tasks/order` rewrites positions in a transaction. Sortable.js init script generalized via `[data-sortable] + data-reorder-url`.
+- [done] Tasks marked done stay on the list, crossed off; show/hide completed via `?show_done=1`.
+- [in progress] Task → inbox item link is preserved (set on creation via `/inbox/:id/tasks`) and viewable from the process page. **Remaining:** showing the link from the task's edit page (round-trip back to the originating inbox item).
+- [done] Due dates surface as: (a) a badge on the row in list view, (b) a dedicated `/due` page (linked from the sidenav) that aggregates active tasks across all lists, sorted ascending by `due_date`, with overdue rows badged red. Tasks without a due date or done tasks are excluded.
+
+### Explicitly out of MVP
+- Auth (single-user; will be addressed later — running behind something private is acceptable for now).
+- Email-forward capture, share-sheet capture, voice capture, fast-launch.
+- Push notifications for due tasks.
+- Recurring tasks, snooze, priority, tags, calendar integration, LLM-assisted curation.
+
+## Implementation status
+
+| Area | Status | Notes |
+| ---- | ------ | ----- |
+| Product definition | [done] | This document. |
+| Tech stack & architecture | [done] | Bun + Hono + SQLite + HTMX, deployed on `linode.mrjon.es:16916`. |
+| Data model (concrete) | [done] | SQL schema above. `position` lives on `tasks` as `REAL`. |
+| Project bootstrap | [done] | `package.json`, `tsconfig.json`, `.gitignore`, schema migration, minimal Hono server on port 16916. |
+| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 80 tests, all green. |
+| MVP build | [in progress] | See checklist below. |
+
+## Open questions
+
+- **Due-date UX:** beyond showing it on the task, do we want an aggregated "upcoming" view in MVP, or defer that?
+- **Done-task visibility default:** show or hide by default?
+- **Auth + TLS:** deferred. Both must land before the app is trusted with anything sensitive. (Likely path: Caddy reverse proxy for TLS; auth scheme TBD.)

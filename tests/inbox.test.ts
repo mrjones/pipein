@@ -1,0 +1,312 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import { app } from "../server.ts";
+import {
+  getInboxItem,
+  listInboxItems,
+  unprocessedCount,
+} from "../src/db/inbox.ts";
+import { createList } from "../src/db/lists.ts";
+import { tasksForList, tasksFromInboxItem } from "../src/db/tasks.ts";
+import { get, postForm, resetDb } from "./helpers.ts";
+
+beforeEach(() => {
+  resetDb();
+});
+
+describe("GET /inbox", () => {
+  test("renders the empty state and capture form", async () => {
+    const html = await (await get("/inbox")).text();
+    expect(html).toContain("Inbox is empty");
+    expect(html).toContain('name="raw_content"');
+  });
+
+  test("capture textarea has shift+enter submit handler", async () => {
+    const html = await (await get("/inbox")).text();
+    expect(html).toMatch(/onkeydown=.*shiftKey.*Enter.*requestSubmit/);
+  });
+});
+
+describe("POST /inbox (capture)", () => {
+  test("creates an unprocessed item with source=text and redirects", async () => {
+    const res = await postForm("/inbox", { raw_content: "buy milk" });
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/inbox");
+    const items = listInboxItems("unprocessed");
+    expect(items).toHaveLength(1);
+    expect(items[0]!.raw_content).toBe("buy milk");
+    expect(items[0]!.source).toBe("text");
+    expect(items[0]!.status).toBe("unprocessed");
+  });
+
+  test("rejects empty raw_content", async () => {
+    const res = await postForm("/inbox", { raw_content: "  " });
+    expect(res.status).toBe(400);
+    expect(unprocessedCount()).toBe(0);
+  });
+
+  test("trims surrounding whitespace", async () => {
+    await postForm("/inbox", { raw_content: "  hello\n\n  " });
+    expect(listInboxItems("unprocessed")[0]!.raw_content).toBe("hello");
+  });
+});
+
+describe("sidenav inbox link", () => {
+  test("shows unprocessed count on every page", async () => {
+    await postForm("/inbox", { raw_content: "first" });
+    await postForm("/inbox", { raw_content: "second" });
+    const html = await (await get("/inbox")).text();
+    expect(html).toContain('href="/inbox"');
+    expect(html).toContain(">2<");
+  });
+
+  test("badge has 'active' class when unprocessed > 0", async () => {
+    await postForm("/inbox", { raw_content: "x" });
+    const html = await (await get("/inbox")).text();
+    expect(html).toContain("badge active");
+  });
+
+  test("badge plain when nothing unprocessed", async () => {
+    const html = await (await get("/lists")).text();
+    expect(html).toContain('class="badge"');
+    expect(html).not.toContain("badge active");
+  });
+});
+
+describe("layout chrome", () => {
+  test("global capture bar appears on every page", async () => {
+    const inboxHtml = await (await get("/inbox")).text();
+    const listsHtml = await (await get("/lists")).text();
+    expect(inboxHtml).toContain("capture-bar");
+    expect(listsHtml).toContain("capture-bar");
+    expect(inboxHtml).toContain('name="raw_content"');
+    expect(listsHtml).toContain('name="raw_content"');
+  });
+
+  test("sidenav appears on every page with brand and inbox", async () => {
+    const html = await (await get("/inbox")).text();
+    expect(html).toContain('id="sidenav"');
+    expect(html).toContain("pipein");
+    expect(html).toContain('href="/inbox"');
+    expect(html).toContain('href="/lists"');
+  });
+
+  test("active class is applied to the current page in sidenav", async () => {
+    const inboxHtml = await (await get("/inbox")).text();
+    expect(inboxHtml).toMatch(
+      /href="\/inbox"[^>]*class="nav-item active"|class="nav-item active"[^>]*href="\/inbox"/,
+    );
+  });
+
+  test("capture redirects back to the page that submitted", async () => {
+    const res = await app.request("/inbox", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Referer: "http://localhost/lists/42",
+      },
+      body: "raw_content=hello",
+    });
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/lists/42");
+  });
+
+  test("capture redirects to /inbox when no Referer", async () => {
+    const res = await app.request("/inbox", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: "raw_content=hello",
+    });
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/inbox");
+  });
+});
+
+describe("GET /inbox/:id (process page)", () => {
+  test("renders the raw content, list dropdown, and the three action buttons in order", async () => {
+    await postForm("/inbox", { raw_content: "party next week" });
+    const id = listInboxItems("unprocessed")[0]!.id;
+    createList("Errands");
+    const html = await (await get(`/inbox/${id}`)).text();
+    expect(html).toContain("party next week");
+    expect(html).toContain('name="title"');
+    expect(html).toContain("Errands");
+    expect(html).toContain(`/inbox/${id}/tasks?finish=1`);
+    expect(html).toContain(`/inbox/${id}/process`);
+
+    const idxAddFinish = html.indexOf("add task and mark processed");
+    const idxAdd = html.indexOf("add task (don&#39;t mark processed)");
+    const idxNoTask = html.indexOf("mark processed (no task)");
+    expect(idxAddFinish).toBeGreaterThan(-1);
+    expect(idxAdd).toBeGreaterThan(idxAddFinish);
+    expect(idxNoTask).toBeGreaterThan(idxAdd);
+  });
+
+  test("mark-processed-no-task button is shown even when no lists exist", async () => {
+    await postForm("/inbox", { raw_content: "x" });
+    const id = listInboxItems("unprocessed")[0]!.id;
+    const html = await (await get(`/inbox/${id}`)).text();
+    expect(html).toContain("Create a");
+    expect(html).toContain("mark processed (no task)");
+    expect(html).toContain(`/inbox/${id}/process`);
+  });
+
+  test("title field is pre-filled from first line of raw_content", async () => {
+    await postForm("/inbox", {
+      raw_content: "buy gift for J\nalso pick up card",
+    });
+    const id = listInboxItems("unprocessed")[0]!.id;
+    createList("L");
+    const html = await (await get(`/inbox/${id}`)).text();
+    expect(html).toContain('value="buy gift for J"');
+  });
+
+  test("returns 404 for unknown item", async () => {
+    const res = await get("/inbox/9999");
+    expect(res.status).toBe(404);
+  });
+
+  test("warns when no lists exist", async () => {
+    await postForm("/inbox", { raw_content: "x" });
+    const id = listInboxItems("unprocessed")[0]!.id;
+    const html = await (await get(`/inbox/${id}`)).text();
+    expect(html).toContain("Create a");
+  });
+});
+
+describe("POST /inbox/:id/tasks", () => {
+  test("creates a task linked back to the inbox item", async () => {
+    await postForm("/inbox", { raw_content: "party next week" });
+    const inboxId = listInboxItems("unprocessed")[0]!.id;
+    const listId = createList("Errands").id;
+
+    const res = await postForm(`/inbox/${inboxId}/tasks`, {
+      title: "buy gift",
+      list_id: String(listId),
+      due_date: "",
+    });
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe(`/inbox/${inboxId}`);
+
+    const tasks = tasksFromInboxItem(inboxId);
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]!.title).toBe("buy gift");
+    expect(tasks[0]!.list_id).toBe(listId);
+    expect(tasks[0]!.origin_inbox_id).toBe(inboxId);
+  });
+
+  test("captures an optional due date on creation", async () => {
+    await postForm("/inbox", { raw_content: "x" });
+    const inboxId = listInboxItems("unprocessed")[0]!.id;
+    const listId = createList("L").id;
+    await postForm(`/inbox/${inboxId}/tasks`, {
+      title: "x",
+      list_id: String(listId),
+      due_date: "2026-09-01",
+    });
+    expect(tasksFromInboxItem(inboxId)[0]!.due_date).toBe("2026-09-01");
+  });
+
+  test("rejects unknown list", async () => {
+    await postForm("/inbox", { raw_content: "x" });
+    const inboxId = listInboxItems("unprocessed")[0]!.id;
+    const res = await postForm(`/inbox/${inboxId}/tasks`, {
+      title: "x",
+      list_id: "9999",
+      due_date: "",
+    });
+    expect(res.status).toBe(404);
+  });
+
+  test("rejects malformed due_date", async () => {
+    await postForm("/inbox", { raw_content: "x" });
+    const inboxId = listInboxItems("unprocessed")[0]!.id;
+    const listId = createList("L").id;
+    const res = await postForm(`/inbox/${inboxId}/tasks`, {
+      title: "x",
+      list_id: String(listId),
+      due_date: "soon",
+    });
+    expect(res.status).toBe(400);
+  });
+
+  test("?finish=1 creates the task AND marks the item processed", async () => {
+    await postForm("/inbox", { raw_content: "x" });
+    const inboxId = listInboxItems("unprocessed")[0]!.id;
+    const listId = createList("L").id;
+    const res = await postForm(`/inbox/${inboxId}/tasks?finish=1`, {
+      title: "the only task",
+      list_id: String(listId),
+      due_date: "",
+    });
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/inbox");
+    expect(tasksFromInboxItem(inboxId)).toHaveLength(1);
+    expect(getInboxItem(inboxId)!.status).toBe("processed");
+  });
+
+  test("inbox item stays unprocessed while tasks are created", async () => {
+    await postForm("/inbox", { raw_content: "x" });
+    const inboxId = listInboxItems("unprocessed")[0]!.id;
+    const listId = createList("L").id;
+    await postForm(`/inbox/${inboxId}/tasks`, {
+      title: "a",
+      list_id: String(listId),
+      due_date: "",
+    });
+    await postForm(`/inbox/${inboxId}/tasks`, {
+      title: "b",
+      list_id: String(listId),
+      due_date: "",
+    });
+    expect(getInboxItem(inboxId)!.status).toBe("unprocessed");
+    expect(tasksForList(listId, false)).toHaveLength(2);
+  });
+});
+
+describe("POST /inbox/:id/process", () => {
+  test("marks the item processed and sets processed_at", async () => {
+    await postForm("/inbox", { raw_content: "x" });
+    const id = listInboxItems("unprocessed")[0]!.id;
+    const res = await postForm(`/inbox/${id}/process`);
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/inbox");
+    const item = getInboxItem(id)!;
+    expect(item.status).toBe("processed");
+    expect(item.processed_at).not.toBeNull();
+    expect(unprocessedCount()).toBe(0);
+  });
+});
+
+describe("inbox list quick action", () => {
+  test("inbox listing shows a quick 'mark processed' action per item", async () => {
+    await postForm("/inbox", { raw_content: "x" });
+    const id = listInboxItems("unprocessed")[0]!.id;
+    const html = await (await get("/inbox")).text();
+    expect(html).toContain(`action="/inbox/${id}/process"`);
+    expect(html).toContain("mark processed");
+  });
+});
+
+describe("POST /inbox/:id/delete", () => {
+  test("removes the item permanently", async () => {
+    await postForm("/inbox", { raw_content: "x" });
+    const id = listInboxItems("unprocessed")[0]!.id;
+    await postForm(`/inbox/${id}/delete`);
+    expect(getInboxItem(id)).toBeNull();
+  });
+
+  test("deleted inbox item leaves tasks intact with origin_inbox_id NULL", async () => {
+    await postForm("/inbox", { raw_content: "x" });
+    const inboxId = listInboxItems("unprocessed")[0]!.id;
+    const listId = createList("L").id;
+    await postForm(`/inbox/${inboxId}/tasks`, {
+      title: "survivor",
+      list_id: String(listId),
+      due_date: "",
+    });
+    await postForm(`/inbox/${inboxId}/delete`);
+    const tasks = tasksForList(listId, false);
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]!.origin_inbox_id).toBeNull();
+  });
+});

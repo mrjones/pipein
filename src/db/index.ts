@@ -1,0 +1,33 @@
+import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+
+const DB_PATH = process.env.PIPEIN_DB ?? "data/pipein.db";
+
+if (DB_PATH !== ":memory:") {
+  mkdirSync(dirname(DB_PATH), { recursive: true });
+}
+
+export const db = new Database(DB_PATH);
+db.exec("PRAGMA journal_mode = WAL");
+db.exec("PRAGMA foreign_keys = ON");
+
+const schemaSql = await Bun.file(new URL("./schema.sql", import.meta.url)).text();
+db.exec(schemaSql);
+
+// Migrate legacy 'dropped' inbox items into 'processed' (the two were coalesced).
+// Safe no-op on tables created with the new tighter CHECK constraint.
+db.exec("UPDATE inbox_items SET status='processed' WHERE status='dropped'");
+
+// Migration: lists.position was added later. For dev DBs that pre-date it,
+// add the column and seed positions from id so existing order is preserved.
+const hasPosition = db
+  .query<{ name: string }, []>(
+    "SELECT name FROM pragma_table_info('lists') WHERE name='position'",
+  )
+  .get();
+if (!hasPosition) {
+  db.exec("ALTER TABLE lists ADD COLUMN position REAL NOT NULL DEFAULT 0");
+  db.exec("UPDATE lists SET position = id WHERE position = 0");
+}
+db.exec("CREATE INDEX IF NOT EXISTS idx_lists_position ON lists(position)");

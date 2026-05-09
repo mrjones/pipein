@@ -64,6 +64,3 @@ export function markProcessed(id: number): void {
   ).run(id);
 }
 
-export function deleteInboxItem(id: number): void {
-  db.query<unknown, [number]>("DELETE FROM inbox_items WHERE id = ?").run(id);
-}

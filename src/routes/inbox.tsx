@@ -1,7 +1,6 @@
 import { Hono } from "hono";
 import {
   createInboxItem,
-  deleteInboxItem,
   getInboxItem,
   listInboxItems,
   markProcessed,
@@ -18,7 +17,7 @@ inboxRouter.get("/", (c) => c.redirect("/inbox", 302));
 
 inboxRouter.get("/inbox", (c) => {
   const items = listInboxItems("unprocessed");
-  return c.html(<InboxPage items={items} />);
+  return c.html(<InboxPage items={items} lists={allLists()} />);
 });
 
 inboxRouter.post("/inbox", async (c) => {
@@ -92,10 +91,33 @@ inboxRouter.post("/inbox/:id/process", (c) => {
   return c.redirect("/inbox", 303);
 });
 
-inboxRouter.post("/inbox/:id/delete", (c) => {
+inboxRouter.post("/inbox/:id/accept", async (c) => {
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id)) return c.text("bad id", 400);
-  if (!getInboxItem(id)) return c.text("not found", 404);
-  deleteInboxItem(id);
+  const item = getInboxItem(id);
+  if (!item) return c.text("not found", 404);
+
+  const form = await c.req.formData();
+  const listId = Number(form.get("list_id"));
+  if (!Number.isInteger(listId)) return c.text("bad list_id", 400);
+  if (!getList(listId)) return c.text("list not found", 404);
+
+  const firstLine =
+    item.raw_content.split(/\r?\n/, 1)[0]?.slice(0, 200) ?? "";
+  const title = firstLine.trim();
+  if (title.length === 0) return c.text("empty title", 400);
+
+  createTask(listId, title, { originInboxId: id });
+  markProcessed(id);
+
+  const ref = c.req.header("referer");
+  if (ref) {
+    try {
+      const url = new URL(ref);
+      return c.redirect(url.pathname + url.search, 303);
+    } catch {
+      /* fall through */
+    }
+  }
   return c.redirect("/inbox", 303);
 });

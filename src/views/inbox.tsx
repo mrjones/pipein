@@ -4,7 +4,10 @@ import type { ListRow } from "../db/lists.ts";
 import type { TaskRow } from "../db/tasks.ts";
 import { Layout } from "./layout.tsx";
 
-export const InboxPage: FC<{ items: InboxItemRow[] }> = ({ items }) => (
+export const InboxPage: FC<{ items: InboxItemRow[]; lists: ListRow[] }> = ({
+  items,
+  lists,
+}) => (
   <Layout title="inbox" activePath="/inbox">
     <h1>inbox</h1>
     <h2>unprocessed ({items.length})</h2>
@@ -19,22 +22,32 @@ export const InboxPage: FC<{ items: InboxItemRow[] }> = ({ items }) => (
               <span class="meta">{it.created_at}</span>
             </a>
             <div class="row-actions">
+              {lists.length > 0 && (
+                <form
+                  method="post"
+                  action={`/inbox/${it.id}/accept`}
+                  class="accept-form"
+                >
+                  <select
+                    name="list_id"
+                    aria-label="accept into list"
+                    onchange="if (this.value) this.form.requestSubmit()"
+                  >
+                    <option value="" disabled selected>
+                      accept →…
+                    </option>
+                    {lists.map((l) => (
+                      <option value={l.id}>{l.name}</option>
+                    ))}
+                  </select>
+                </form>
+              )}
               <form
                 method="post"
                 action={`/inbox/${it.id}/process`}
-                style="display:inline"
+                class="discard-form"
               >
-                <button type="submit">mark processed</button>
-              </form>
-              <form
-                method="post"
-                action={`/inbox/${it.id}/delete`}
-                style="display:inline"
-                onsubmit="return confirm('Permanently delete this inbox item?')"
-              >
-                <button type="submit" class="danger">
-                  delete
-                </button>
+                <button type="submit">discard</button>
               </form>
             </div>
           </li>

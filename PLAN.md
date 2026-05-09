@@ -178,7 +178,7 @@ We rely on **integration tests** as the primary safety net (with unit tests as a
 Smallest version the author will actually use daily:
 
 - [done] Text-based capture: `/inbox` page with a textarea; `POST /inbox` creates an `inbox_items` row with `source='text'`, `status='unprocessed'`. Home page shows an inbox link with unprocessed badge.
-- [done] Inbox view: `/inbox` lists unprocessed items; each links to its process page and offers drop/delete actions.
+- [done] Inbox view: `/inbox` lists unprocessed items; each links to its process page and offers two quick actions per row — **accept** (a `<select>` of lists; picking one creates a task with title from first line, marks the inbox item processed) and **discard** (renamed from "mark processed"; same underlying `POST /inbox/:id/process`). Hard delete was removed; everything stays in the DB as `status='processed'`.
 - [done] Inbox processing: `/inbox/:id` shows raw content + tasks already created from this item + form to add another (title, list dropdown, optional due date). Each created task is a real, live task linked via `origin_inbox_id`. Three buttons in this order: **add task and mark processed** (`POST /inbox/:id/tasks?finish=1`), **add task (don't mark processed)** (`POST /inbox/:id/tasks`), **mark processed (no task)** (`POST /inbox/:id/process`). Naturally supports 0..N tasks per inbox item.
 - [in progress] Multiple user-managed lists. **Done so far:** create + delete via HTMX home page; drag-to-reorder via Sortable.js, persisted to `lists.position` (REAL, like tasks). **Remaining:** rename.
 - [done] Task on a list. Create (title), toggle done, delete, edit (title/description/due_date) at `/tasks/:id/edit`. Due dates render as a badge on the row.
@@ -193,6 +193,54 @@ Smallest version the author will actually use daily:
 - Push notifications for due tasks.
 - Recurring tasks, snooze, priority, tags, calendar integration, LLM-assisted curation.
 
+## Email-forward ingest (planned, two phases)
+
+Goal: realize one of the originally-planned input modalities — forward an email to a custom address, it lands in the inbox as a new `inbox_items` row with `source='email'`. Push-based, low latency, works from any email client on any device including phone.
+
+### Phase A — receiver (in-app, no external dependency)
+
+- **New endpoint:** `POST /ingest/email`. Authenticated by a shared secret in an `X-Pipein-Secret` header, configured via `PIPEIN_INGEST_SECRET` env var. Missing/wrong secret → `401`. (Stronger HMAC-signature auth is a possible upgrade once we know the provider's signing scheme.)
+- **Request body (JSON):** documented contract. Subset of what real providers send. At minimum: `from`, `subject`, `text` (optional), `html` (optional), `received_at` (optional ISO timestamp).
+- **Body resolution:** prefer `text` when present. Fallback: strip tags from `html` with a small regex pass. We do **not** render HTML.
+- **Storage:** for now, write a formatted blob into the existing `raw_content` column (no schema change). Format example:
+  ```
+  From: Alice <alice@example.com>
+  Subject: Plan birthday party
+
+  Hey can you bring chips? Also we need a venue.
+  ```
+  This renders fine in the existing inbox UI without view changes. We can normalize into separate columns (`from`, `subject`, etc.) later if/when we need to query on them.
+- **Truncation:** none on the database side; `raw_content` is `TEXT`. The inbox listing already truncates visually via CSS (long content wraps).
+- **Tests:** integration via `app.request` covers happy path, missing/wrong secret, missing required fields, text-only, html-only-with-strip, both-text-and-html.
+- **Self-contained.** No external email provider needed for Phase A; tests use synthetic JSON.
+
+### Phase B — provider hookup (DNS + provider config)
+
+Connect a real inbound-email service so emails sent to e.g. `inbox@mrjon.es` arrive at our endpoint.
+
+- **Provider pick:** **ForwardEmail.net** (free webhook plan, custom domain, signed JSON to webhook).
+- **DNS:** add 2 MX records at Gandi pointing to `mx1.forwardemail.net` / `mx2.forwardemail.net`. No DNS migration needed (Gandi keeps being authoritative).
+- **Webhook:** configure ForwardEmail to POST to `http://linode.mrjon.es:16916/ingest/email` with our `X-Pipein-Secret`. (Will move to HTTPS when TLS work happens.)
+- **Verification:** signed-JSON HMAC validation if ForwardEmail provides it; otherwise rely on the shared-secret header.
+
+#### Provider research notes (so future-us doesn't re-do this work)
+
+| Service | Free for inbound? | Custom address? | DNS work | Notes |
+|---|---|---|---|---|
+| ForwardEmail.net | yes (webhook plan) | yes (e.g. `inbox@mrjon.es`) | 2 MX records at Gandi | smaller/less-known company; signed JSON. **Picked.** |
+| CloudMailin | yes, 200/mo | no — `*@cloudmailin.net` | none | viable fallback if ForwardEmail goes away. |
+| Mailgun | 100/day on Foundation | yes (custom MX) | minimal | may require credit card. |
+| Postmark | **no** for inbound | n/a | n/a | locked behind Pro tier (~$15/mo). Initial recommendation; corrected after checking. |
+| SendGrid Inbound Parse | **no** | n/a | n/a | free tier retired May 2025. |
+| Cloudflare Email Routing | yes | yes | requires CF as DNS provider | excluded — we don't want to migrate DNS off Gandi. |
+| Gmail API + label (pull) | yes | n/a | OAuth setup | rejected: pull-based + Google Cloud Console bureaucracy is poor fit. |
+
+### Future, deferred
+
+- **LLM-suggested tasks** on the process page: pass the email body to an LLM, render a "suggested tasks" list above the manual add-task form (each suggestion is one click to materialize as a task). Walk before run — ship Phase A/B with no LLM first.
+- **Schema normalization:** if/when we want to query/sort/filter by sender or subject, promote `from`/`subject`/`received_at` to dedicated columns. Until then, the formatted `raw_content` blob is sufficient.
+- **Other capture paths** (share-sheet, voice, fast-launch) — separate slices, separate `source` values.
+
 ## Implementation status
 
 | Area | Status | Notes |
@@ -201,7 +249,9 @@ Smallest version the author will actually use daily:
 | Tech stack & architecture | [done] | Bun + Hono + SQLite + HTMX, deployed on `linode.mrjon.es:16916`. |
 | Data model (concrete) | [done] | SQL schema above. `position` lives on `tasks` as `REAL`. |
 | Project bootstrap | [done] | `package.json`, `tsconfig.json`, `.gitignore`, schema migration, minimal Hono server on port 16916. |
-| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 80 tests, all green. |
+| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 93 tests, all green. |
+| Email-forward ingest, Phase A | [TBD] | Receiver endpoint `POST /ingest/email` + shared-secret auth + tests. Self-contained. |
+| Email-forward ingest, Phase B | [TBD] | DNS at Gandi + ForwardEmail.net webhook config. After Phase A is merged. |
 | MVP build | [in progress] | See checklist below. |
 
 ## Open questions

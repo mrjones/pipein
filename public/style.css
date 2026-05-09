@@ -538,10 +538,33 @@ ul.inbox .meta {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+ul.inbox li {
+  flex-wrap: wrap;
+}
 ul.inbox .row-actions {
   display: flex;
   align-items: center;
   gap: 0.4rem;
+  flex-wrap: wrap;
+}
+ul.inbox .row-actions form.accept-form,
+ul.inbox .row-actions form.discard-form {
+  display: inline;
+  margin: 0;
+}
+ul.inbox .row-actions select {
+  padding: 0.4rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: white;
+  font: inherit;
+  color: inherit;
+  max-width: 10rem;
+}
+ul.inbox .row-actions select:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  border-color: var(--accent);
 }
 
 section.raw-card {

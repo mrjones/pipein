@@ -277,36 +277,105 @@ describe("POST /inbox/:id/process", () => {
   });
 });
 
-describe("inbox list quick action", () => {
-  test("inbox listing shows a quick 'mark processed' action per item", async () => {
+describe("inbox list quick actions", () => {
+  test("inbox listing shows a quick 'discard' action per item", async () => {
     await postForm("/inbox", { raw_content: "x" });
     const id = listInboxItems("unprocessed")[0]!.id;
     const html = await (await get("/inbox")).text();
     expect(html).toContain(`action="/inbox/${id}/process"`);
-    expect(html).toContain("mark processed");
+    expect(html).toContain(">discard<");
+    expect(html).not.toContain(">delete<");
   });
-});
 
-describe("POST /inbox/:id/delete", () => {
-  test("removes the item permanently", async () => {
+  test("inbox listing shows an accept dropdown when lists exist", async () => {
+    const listId = createList("Errands").id;
     await postForm("/inbox", { raw_content: "x" });
     const id = listInboxItems("unprocessed")[0]!.id;
-    await postForm(`/inbox/${id}/delete`);
-    expect(getInboxItem(id)).toBeNull();
+    const html = await (await get("/inbox")).text();
+    expect(html).toContain(`action="/inbox/${id}/accept"`);
+    expect(html).toContain(`value="${listId}"`);
+    expect(html).toContain("Errands");
   });
 
-  test("deleted inbox item leaves tasks intact with origin_inbox_id NULL", async () => {
+  test("accept dropdown is hidden when no lists exist", async () => {
     await postForm("/inbox", { raw_content: "x" });
-    const inboxId = listInboxItems("unprocessed")[0]!.id;
-    const listId = createList("L").id;
-    await postForm(`/inbox/${inboxId}/tasks`, {
-      title: "survivor",
-      list_id: String(listId),
-      due_date: "",
-    });
-    await postForm(`/inbox/${inboxId}/delete`);
-    const tasks = tasksForList(listId, false);
-    expect(tasks).toHaveLength(1);
-    expect(tasks[0]!.origin_inbox_id).toBeNull();
+    const html = await (await get("/inbox")).text();
+    expect(html).not.toContain("/accept");
   });
 });
+
+describe("POST /inbox/:id/accept", () => {
+  test("creates a task on the chosen list, links origin, marks processed", async () => {
+    const listId = createList("Errands").id;
+    await postForm("/inbox", { raw_content: "buy milk" });
+    const inboxId = listInboxItems("unprocessed")[0]!.id;
+
+    const res = await postForm(`/inbox/${inboxId}/accept`, {
+      list_id: String(listId),
+    });
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/inbox");
+    expect(getInboxItem(inboxId)!.status).toBe("processed");
+
+    const tasks = tasksFromInboxItem(inboxId);
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]!.title).toBe("buy milk");
+    expect(tasks[0]!.list_id).toBe(listId);
+    expect(tasks[0]!.origin_inbox_id).toBe(inboxId);
+  });
+
+  test("title comes from the first line of raw_content (truncated)", async () => {
+    const listId = createList("L").id;
+    await postForm("/inbox", {
+      raw_content: "first line — gets used\nsecond line ignored",
+    });
+    const inboxId = listInboxItems("unprocessed")[0]!.id;
+    await postForm(`/inbox/${inboxId}/accept`, { list_id: String(listId) });
+    expect(tasksFromInboxItem(inboxId)[0]!.title).toBe(
+      "first line — gets used",
+    );
+  });
+
+  test("redirects back via Referer when present", async () => {
+    const listId = createList("L").id;
+    await postForm("/inbox", { raw_content: "x" });
+    const inboxId = listInboxItems("unprocessed")[0]!.id;
+    const res = await app.request(`/inbox/${inboxId}/accept`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Referer: "http://localhost/inbox",
+      },
+      body: `list_id=${listId}`,
+    });
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/inbox");
+  });
+
+  test("rejects unknown list", async () => {
+    await postForm("/inbox", { raw_content: "x" });
+    const inboxId = listInboxItems("unprocessed")[0]!.id;
+    const res = await postForm(`/inbox/${inboxId}/accept`, {
+      list_id: "9999",
+    });
+    expect(res.status).toBe(404);
+  });
+
+  test("rejects unknown inbox item", async () => {
+    const listId = createList("L").id;
+    const res = await postForm("/inbox/9999/accept", {
+      list_id: String(listId),
+    });
+    expect(res.status).toBe(404);
+  });
+
+  test("rejects bad list_id", async () => {
+    await postForm("/inbox", { raw_content: "x" });
+    const inboxId = listInboxItems("unprocessed")[0]!.id;
+    const res = await postForm(`/inbox/${inboxId}/accept`, {
+      list_id: "not-a-number",
+    });
+    expect(res.status).toBe(400);
+  });
+});
+

@@ -303,6 +303,27 @@ describe("POST /inbox/:id/process", () => {
   });
 });
 
+describe("inbox listing preview", () => {
+  test("only the first line of raw_content appears in the listing", async () => {
+    await postForm("/inbox", {
+      raw_content: "first line preview\nsecond line should be hidden",
+    });
+    const html = await (await get("/inbox")).text();
+    expect(html).toContain("first line preview");
+    expect(html).not.toContain("second line should be hidden");
+  });
+
+  test(".raw span has overflow/ellipsis CSS hooks", async () => {
+    // Full content is still in the DB / detail page; only the listing is clipped.
+    await postForm("/inbox", { raw_content: "anything" });
+    const id = listInboxItems("unprocessed")[0]!.id;
+    const detail = await (await get(`/inbox/${id}`)).text();
+    expect(detail).toContain("anything");
+    const css = await (await get("/static/style.css")).text();
+    expect(css).toMatch(/\.raw\s*\{[^}]*text-overflow:\s*ellipsis/);
+  });
+});
+
 describe("inbox list quick actions", () => {
   test("inbox listing shows a quick 'discard' action per item", async () => {
     await postForm("/inbox", { raw_content: "x" });

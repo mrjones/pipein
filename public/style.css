@@ -563,8 +563,11 @@ ul.inbox a.content {
 }
 ul.inbox a.content:hover .raw { color: var(--accent); }
 ul.inbox .raw {
-  white-space: pre-wrap;
-  word-break: break-word;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 ul.inbox .meta {
   font-size: 0.8rem;

@@ -18,7 +18,9 @@ export const InboxPage: FC<{ items: InboxItemRow[]; lists: ListRow[] }> = ({
         {items.map((it) => (
           <li>
             <a class="content" href={`/inbox/${it.id}`}>
-              <span class="raw">{it.raw_content}</span>
+              <span class="raw">
+                {it.raw_content.split(/\r?\n/, 1)[0] ?? ""}
+              </span>
               <span class="meta">{it.created_at}</span>
             </a>
             <div class="row-actions">

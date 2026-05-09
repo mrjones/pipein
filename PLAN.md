@@ -195,24 +195,27 @@ Smallest version the author will actually use daily:
 
 ## Email-forward ingest (planned, two phases)
 
+> **Runbook:** see `email-ingestion.md` at the repo root for the detailed
+> setup, DNS records, secret rotation procedure, and diagnostic steps.
+
 Goal: realize one of the originally-planned input modalities — forward an email to a custom address, it lands in the inbox as a new `inbox_items` row with `source='email'`. Push-based, low latency, works from any email client on any device including phone.
 
-### Phase A — receiver (in-app, no external dependency)
+### Phase A — receiver [done]
 
-- **New endpoint:** `POST /ingest/email`. Authenticated by a shared secret in an `X-Pipein-Secret` header, configured via `PIPEIN_INGEST_SECRET` env var. Missing/wrong secret → `401`. (Stronger HMAC-signature auth is a possible upgrade once we know the provider's signing scheme.)
-- **Request body (JSON):** documented contract. Subset of what real providers send. At minimum: `from`, `subject`, `text` (optional), `html` (optional), `received_at` (optional ISO timestamp).
-- **Body resolution:** prefer `text` when present. Fallback: strip tags from `html` with a small regex pass. We do **not** render HTML.
-- **Storage:** for now, write a formatted blob into the existing `raw_content` column (no schema change). Format example:
+- **Endpoint:** `POST /ingest/email`. Secret resolution: `PIPEIN_INGEST_SECRET` env var first, otherwise read from `PIPEIN_INGEST_SECRET_FILE` (default path: `data/ingest-secret`, permissions `600`). Read on every request, so rotation = edit the file, no restart. Secret carrier: `X-Pipein-Secret` header or `?secret=` query (whichever the provider supports). Neither configured → `503`; wrong secret → `401`.
+- **Request body (JSON):** designed to match ForwardEmail's actual mailparser-shaped webhook payload directly, so Phase B is pure DNS/config and no adapter is needed. Recognized fields: `from: { value: [{ address, name }], text }`, `text`, `html`, `headerLines: [{ key, line }]` (subject lives here, not at top level).
+- **Body resolution:** prefer `text`; fall back to a regex-stripped version of `html`. No HTML rendering.
+- **Storage:** formatted blob into existing `raw_content` column (no schema change). Subject goes on the **first line** so the inbox listing preview and the accept-quickly title pull the right thing:
   ```
+  Plan birthday party
+
   From: Alice <alice@example.com>
-  Subject: Plan birthday party
 
   Hey can you bring chips? Also we need a venue.
   ```
-  This renders fine in the existing inbox UI without view changes. We can normalize into separate columns (`from`, `subject`, etc.) later if/when we need to query on them.
-- **Truncation:** none on the database side; `raw_content` is `TEXT`. The inbox listing already truncates visually via CSS (long content wraps).
-- **Tests:** integration via `app.request` covers happy path, missing/wrong secret, missing required fields, text-only, html-only-with-strip, both-text-and-html.
-- **Self-contained.** No external email provider needed for Phase A; tests use synthetic JSON.
+- **Validation:** require some sender info (`from.text` or `from.value[0].address`), reject malformed JSON.
+- **Tests:** unit tests on `src/util/parseEmail.ts` for `extractFromText`, `extractSubject`, `stripHtml`, `extractBody`, `formatEmailRaw`. Integration tests on the endpoint cover both auth carriers (header + query), missing/wrong secret, env-var-unset 503, malformed JSON, missing-from rejection, and the happy paths (text, html-fallback, no-subject).
+- **Production note:** the server reads the secret from `data/ingest-secret` (file mode 600) when no env var is set. So `bun run server.ts` "just works" on this machine without any env wrangling. Rotate by overwriting the file.
 
 ### Phase B — provider hookup (DNS + provider config)
 
@@ -241,6 +244,11 @@ Connect a real inbound-email service so emails sent to e.g. `inbox@mrjon.es` arr
 - **Schema normalization:** if/when we want to query/sort/filter by sender or subject, promote `from`/`subject`/`received_at` to dedicated columns. Until then, the formatted `raw_content` blob is sufficient.
 - **Other capture paths** (share-sheet, voice, fast-launch) — separate slices, separate `source` values.
 
+## Backlog (operational)
+
+- **TLS.** Add a Caddy reverse proxy in front, auto-provisioning Let's Encrypt. Should land *before* anything sensitive flows through the app at scale. After this, the ForwardEmail webhook should be flipped to the `https://` URL.
+- **Persistent process management.** Replace the current tmux/manual `bun server.ts` with a systemd unit so the server survives reboots and code reloads, and so `PIPEIN_INGEST_SECRET` is wired through systemd's environment file rather than typed in by hand. Especially important once email forwarding is live — a stopped server means dropped emails (ForwardEmail retries for days, but it's still latency).
+
 ## Implementation status
 
 | Area | Status | Notes |
@@ -249,9 +257,9 @@ Connect a real inbound-email service so emails sent to e.g. `inbox@mrjon.es` arr
 | Tech stack & architecture | [done] | Bun + Hono + SQLite + HTMX, deployed on `linode.mrjon.es:16916`. |
 | Data model (concrete) | [done] | SQL schema above. `position` lives on `tasks` as `REAL`. |
 | Project bootstrap | [done] | `package.json`, `tsconfig.json`, `.gitignore`, schema migration, minimal Hono server on port 16916. |
-| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 102 tests, all green. |
-| Email-forward ingest, Phase A | [TBD] | Receiver endpoint `POST /ingest/email` + shared-secret auth + tests. Self-contained. |
-| Email-forward ingest, Phase B | [TBD] | DNS at Gandi + ForwardEmail.net webhook config. After Phase A is merged. |
+| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 137 tests, all green. |
+| Email-forward ingest, Phase A | [done] | `POST /ingest/email`, shared-secret auth (header or query), mailparser-shaped JSON, subject on first line of `raw_content`. |
+| Email-forward ingest, Phase B | [TBD] | DNS at Gandi + ForwardEmail.net webhook config + production env var. |
 | MVP build | [in progress] | See checklist below. |
 
 ## Open questions

@@ -1,13 +1,17 @@
 import { Hono } from "hono";
 import { serveStatic } from "hono/bun";
+import { logger } from "hono/logger";
 import { db } from "./src/db/index.ts";
 import { inboxRouter } from "./src/routes/inbox.tsx";
+import { ingestRouter } from "./src/routes/ingest.tsx";
 import { listsRouter } from "./src/routes/lists.tsx";
 import { tasksRouter } from "./src/routes/tasks.tsx";
 
 const PORT = Number(process.env.PIPEIN_PORT ?? 16916);
 
 export const app = new Hono();
+
+app.use(logger());
 
 app.use(
   "/static/*",
@@ -20,6 +24,7 @@ app.use(
 app.route("/", listsRouter);
 app.route("/", tasksRouter);
 app.route("/", inboxRouter);
+app.route("/", ingestRouter);
 
 app.get("/health", (c) => {
   const counts = db

@@ -43,6 +43,12 @@ export function deleteList(id: number): void {
   db.query<unknown, [number]>("DELETE FROM lists WHERE id = ?").run(id);
 }
 
+export function renameList(id: number, name: string): void {
+  db.query<unknown, [string, number]>(
+    "UPDATE lists SET name = ? WHERE id = ?",
+  ).run(name, id);
+}
+
 export function reorderLists(ids: number[]): void {
   const update = db.prepare<unknown, [number, number]>(
     "UPDATE lists SET position = ? WHERE id = ?",

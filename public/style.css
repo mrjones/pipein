@@ -300,6 +300,39 @@ ul.lists li a.name {
 }
 ul.lists li a.name:hover { color: var(--accent); }
 
+ul.lists li button.edit {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  padding: 0.4rem 0.6rem;
+}
+ul.lists li button.edit:hover {
+  color: var(--accent);
+  background: #f0f0eb;
+}
+
+ul.lists li.editing {
+  padding: 0.5rem 0.2rem;
+}
+form.rename-inline {
+  display: flex;
+  gap: 0.4rem;
+  flex: 1;
+  align-items: center;
+}
+form.rename-inline input[type="text"] {
+  flex: 1;
+}
+form.rename-inline button.cancel {
+  color: var(--muted);
+  border-color: transparent;
+  background: transparent;
+}
+form.rename-inline button.cancel:hover {
+  color: var(--accent);
+  background: #f0f0eb;
+}
+
 ul.lists li .drag {
   flex: 0 0 auto;
   display: inline-flex;

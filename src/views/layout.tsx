@@ -9,11 +9,11 @@ const CaptureBar: FC = () => (
     <form class="capture global" method="post" action="/inbox">
       <textarea
         name="raw_content"
-        placeholder="capture anything…  (shift+enter to submit)"
+        placeholder="capture anything…  (enter to submit)"
         rows={1}
         autocomplete="off"
         required
-        onkeydown="if (event.shiftKey && event.key === 'Enter') { event.preventDefault(); this.form.requestSubmit(); }"
+        onkeydown="if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); this.form.requestSubmit(); }"
       ></textarea>
       <button type="submit">capture</button>
     </form>

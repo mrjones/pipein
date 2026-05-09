@@ -62,6 +62,77 @@ describe("POST /lists", () => {
   });
 });
 
+describe("rename a list", () => {
+  test("GET /lists/:id/edit returns the fragment with that row in edit mode", async () => {
+    await postForm("/lists", { name: "Errands" });
+    const id = allLists()[0]!.id;
+    const res = await get(`/lists/${id}/edit`);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('id="lists-area"');
+    expect(html).toContain('class="rename-inline"');
+    expect(html).toContain(`hx-post="/lists/${id}/rename"`);
+    expect(html).toContain('value="Errands"');
+    // cancel button reuses the fragment endpoint
+    expect(html).toContain('hx-get="/lists?fragment=1"');
+  });
+
+  test("GET /lists/:id/edit returns 404 for unknown list", async () => {
+    const res = await get("/lists/9999/edit");
+    expect(res.status).toBe(404);
+  });
+
+  test("POST /lists/:id/rename updates the name and returns the fragment", async () => {
+    await postForm("/lists", { name: "Errands" });
+    const id = allLists()[0]!.id;
+    const res = await postForm(`/lists/${id}/rename`, { name: "Groceries" });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('id="lists-area"');
+    expect(html).toContain("Groceries");
+    expect(html).not.toContain("Errands");
+    expect(allLists()[0]!.name).toBe("Groceries");
+  });
+
+  test("POST /lists/:id/rename trims whitespace", async () => {
+    await postForm("/lists", { name: "Old" });
+    const id = allLists()[0]!.id;
+    await postForm(`/lists/${id}/rename`, { name: "  New name  " });
+    expect(allLists()[0]!.name).toBe("New name");
+  });
+
+  test("POST /lists/:id/rename rejects empty name", async () => {
+    await postForm("/lists", { name: "Old" });
+    const id = allLists()[0]!.id;
+    const res = await postForm(`/lists/${id}/rename`, { name: "  " });
+    expect(res.status).toBe(400);
+    expect(allLists()[0]!.name).toBe("Old");
+  });
+
+  test("POST /lists/:id/rename returns 404 for unknown list", async () => {
+    const res = await postForm("/lists/9999/rename", { name: "x" });
+    expect(res.status).toBe(404);
+  });
+
+  test("sidenav reflects the renamed list on subsequent pages", async () => {
+    await postForm("/lists", { name: "OldName" });
+    const id = allLists()[0]!.id;
+    await postForm(`/lists/${id}/rename`, { name: "NewName" });
+    const html = await getText("/inbox");
+    expect(html).toContain("NewName");
+    expect(html).not.toContain("OldName");
+  });
+
+  test("GET /lists?fragment=1 returns just the lists fragment", async () => {
+    await postForm("/lists", { name: "A" });
+    const html = await getText("/lists?fragment=1");
+    expect(html).toContain('id="lists-area"');
+    // No <html> chrome — pure fragment.
+    expect(html).not.toContain("<html");
+    expect(html).toContain("A");
+  });
+});
+
 describe("POST /lists/:id/delete", () => {
   test("deletes the list", async () => {
     await postForm("/lists", { name: "Doomed" });

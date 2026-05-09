@@ -20,9 +20,35 @@ describe("GET /inbox", () => {
     expect(html).toContain('name="raw_content"');
   });
 
-  test("capture textarea has shift+enter submit handler", async () => {
+  test("capture textarea submits on plain enter (and not when modifiers are held)", async () => {
     const html = await (await get("/inbox")).text();
-    expect(html).toMatch(/onkeydown=.*shiftKey.*Enter.*requestSubmit/);
+    // plain Enter with no shift/ctrl/meta/alt triggers requestSubmit
+    expect(html).toMatch(
+      /onkeydown=.*key === &#39;Enter&#39;.*!event\.shiftKey.*!event\.ctrlKey.*!event\.metaKey.*!event\.altKey.*requestSubmit/,
+    );
+    // placeholder hints at the new behavior
+    expect(html).toContain("(enter to submit)");
+    expect(html).not.toContain("(shift+enter to submit)");
+  });
+
+  test("init.js wires '/' to focus the global capture textarea", async () => {
+    const js = await (await get("/static/init.js")).text();
+    expect(js).toContain('e.key !== "/"');
+    expect(js).toContain('form.capture.global textarea');
+    expect(js).toContain("isEditableTarget");
+  });
+
+  test("init.js htmx:afterSettle handler re-scans the whole document, not e.detail.target", async () => {
+    // Regression: with outerHTML swaps, e.detail.target is the detached old
+    // element, so init code that walks only that subtree never finds the new
+    // Sortable container. The handler must walk the document instead.
+    const js = await (await get("/static/init.js")).text();
+    expect(js).toMatch(
+      /htmx:afterSettle[\s\S]{0,200}initSortable\(\s*\)/,
+    );
+    expect(js).not.toMatch(
+      /htmx:afterSettle[\s\S]{0,120}initSortable\(\s*e\.detail\.target/,
+    );
   });
 });
 

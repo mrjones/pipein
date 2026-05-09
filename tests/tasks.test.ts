@@ -209,6 +209,20 @@ describe("task row markup", () => {
     expect(html).toContain('data-reorder-url="/tasks/order"');
     expect(html).toContain('class="drag"');
   });
+
+  test("HX-Request toggle response still carries data-sortable so the new ul is re-initializable", async () => {
+    await postForm(`/lists/${listId}/tasks`, { title: "a" });
+    await postForm(`/lists/${listId}/tasks`, { title: "b" });
+    const id = tasksForList(listId, false)[0]!.id;
+    const res = await app.request(`/tasks/${id}/toggle`, {
+      method: "POST",
+      headers: { "HX-Request": "true" },
+    });
+    const html = await res.text();
+    expect(html).toContain('id="tasks-area"');
+    expect(html).toContain('data-sortable="tasks"');
+    expect(html).toContain('data-reorder-url="/tasks/order"');
+  });
 });
 
 describe("GET /due", () => {

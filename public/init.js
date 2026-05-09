@@ -34,10 +34,32 @@
     });
   }
 
+  function isEditableTarget(t) {
+    if (!t) return false;
+    const tag = t.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (t.isContentEditable) return true;
+    return false;
+  }
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "/") return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (isEditableTarget(e.target)) return;
+    const capture = document.querySelector("form.capture.global textarea");
+    if (!capture) return;
+    e.preventDefault();
+    capture.focus();
+  });
+
   document.addEventListener("DOMContentLoaded", function () {
     initSortable();
   });
-  document.body.addEventListener("htmx:afterSettle", function (e) {
-    initSortable(e.detail.target);
+  // Walk the whole document, not e.detail.target. With outerHTML swaps the
+  // target reference points at the now-detached old element, so the new
+  // Sortable container never gets bound. The :not([data-sortable-init])
+  // filter handles deduping.
+  document.body.addEventListener("htmx:afterSettle", function () {
+    initSortable();
   });
 })();

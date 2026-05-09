@@ -180,7 +180,7 @@ Smallest version the author will actually use daily:
 - [done] Text-based capture: `/inbox` page with a textarea; `POST /inbox` creates an `inbox_items` row with `source='text'`, `status='unprocessed'`. Home page shows an inbox link with unprocessed badge.
 - [done] Inbox view: `/inbox` lists unprocessed items; each links to its process page and offers two quick actions per row — **accept** (a `<select>` of lists; picking one creates a task with title from first line, marks the inbox item processed) and **discard** (renamed from "mark processed"; same underlying `POST /inbox/:id/process`). Hard delete was removed; everything stays in the DB as `status='processed'`.
 - [done] Inbox processing: `/inbox/:id` shows raw content + tasks already created from this item + form to add another (title, list dropdown, optional due date). Each created task is a real, live task linked via `origin_inbox_id`. Three buttons in this order: **add task and mark processed** (`POST /inbox/:id/tasks?finish=1`), **add task (don't mark processed)** (`POST /inbox/:id/tasks`), **mark processed (no task)** (`POST /inbox/:id/process`). Naturally supports 0..N tasks per inbox item.
-- [in progress] Multiple user-managed lists. **Done so far:** create + delete via HTMX home page; drag-to-reorder via Sortable.js, persisted to `lists.position` (REAL, like tasks). **Remaining:** rename.
+- [done] Multiple user-managed lists: create, rename (inline on `/lists`), delete, drag-to-reorder (Sortable.js, persisted to `lists.position` REAL).
 - [done] Task on a list. Create (title), toggle done, delete, edit (title/description/due_date) at `/tasks/:id/edit`. Due dates render as a badge on the row.
 - [done] Reorder tasks within a list. Drag handle on each row; `POST /tasks/order` rewrites positions in a transaction. Sortable.js init script generalized via `[data-sortable] + data-reorder-url`.
 - [done] Tasks marked done stay on the list, crossed off; show/hide completed via `?show_done=1`.
@@ -249,7 +249,7 @@ Connect a real inbound-email service so emails sent to e.g. `inbox@mrjon.es` arr
 | Tech stack & architecture | [done] | Bun + Hono + SQLite + HTMX, deployed on `linode.mrjon.es:16916`. |
 | Data model (concrete) | [done] | SQL schema above. `position` lives on `tasks` as `REAL`. |
 | Project bootstrap | [done] | `package.json`, `tsconfig.json`, `.gitignore`, schema migration, minimal Hono server on port 16916. |
-| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 93 tests, all green. |
+| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 102 tests, all green. |
 | Email-forward ingest, Phase A | [TBD] | Receiver endpoint `POST /ingest/email` + shared-secret auth + tests. Self-contained. |
 | Email-forward ingest, Phase B | [TBD] | DNS at Gandi + ForwardEmail.net webhook config. After Phase A is merged. |
 | MVP build | [in progress] | See checklist below. |

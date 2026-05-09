@@ -2,31 +2,80 @@ import type { FC } from "hono/jsx";
 import type { ListRow } from "../db/lists.ts";
 import { Layout } from "./layout.tsx";
 
-export const ListsFragment: FC<{ lists: ListRow[] }> = ({ lists }) => (
+const DisplayRow: FC<{ list: ListRow }> = ({ list }) => (
+  <li data-id={list.id}>
+    <span class="drag" aria-label="reorder">
+      ⋮⋮
+    </span>
+    <a class="name" href={`/lists/${list.id}`}>
+      {list.name}
+    </a>
+    <button
+      class="edit"
+      hx-get={`/lists/${list.id}/edit`}
+      hx-target="#lists-area"
+      hx-swap="outerHTML"
+    >
+      rename
+    </button>
+    <button
+      class="danger"
+      hx-post={`/lists/${list.id}/delete`}
+      hx-target="#lists-area"
+      hx-swap="outerHTML"
+      hx-confirm={`Delete list "${list.name}" and all its tasks?`}
+    >
+      delete
+    </button>
+  </li>
+);
+
+const EditingRow: FC<{ list: ListRow }> = ({ list }) => (
+  <li class="editing" data-id={list.id}>
+    <form
+      class="rename-inline"
+      hx-post={`/lists/${list.id}/rename`}
+      hx-target="#lists-area"
+      hx-swap="outerHTML"
+    >
+      <input
+        type="text"
+        name="name"
+        value={list.name}
+        autocomplete="off"
+        autofocus
+        required
+      />
+      <button type="submit">save</button>
+      <button
+        type="button"
+        class="cancel"
+        hx-get="/lists?fragment=1"
+        hx-target="#lists-area"
+        hx-swap="outerHTML"
+      >
+        cancel
+      </button>
+    </form>
+  </li>
+);
+
+export const ListsFragment: FC<{
+  lists: ListRow[];
+  editingId?: number;
+}> = ({ lists, editingId }) => (
   <div id="lists-area">
     {lists.length === 0 ? (
       <p class="empty">No lists yet. Create one above.</p>
     ) : (
       <ul class="lists" data-sortable="lists" data-reorder-url="/lists/order">
-        {lists.map((l) => (
-          <li data-id={l.id}>
-            <span class="drag" aria-label="reorder">
-              ⋮⋮
-            </span>
-            <a class="name" href={`/lists/${l.id}`}>
-              {l.name}
-            </a>
-            <button
-              class="danger"
-              hx-post={`/lists/${l.id}/delete`}
-              hx-target="#lists-area"
-              hx-swap="outerHTML"
-              hx-confirm={`Delete list "${l.name}" and all its tasks?`}
-            >
-              delete
-            </button>
-          </li>
-        ))}
+        {lists.map((l) =>
+          editingId === l.id ? (
+            <EditingRow list={l} />
+          ) : (
+            <DisplayRow list={l} />
+          ),
+        )}
       </ul>
     )}
   </div>

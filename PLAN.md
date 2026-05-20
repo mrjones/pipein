@@ -47,6 +47,7 @@ A user-named collection of tasks. Flat (no nesting, no tags) for now. Tasks with
 - `title` (required)
 - `description` (optional)
 - `due_date` (optional)
+- `snooze_until` (optional) — calendar date. While `today < snooze_until`, the task is "snoozed" and hidden from list views and `/due` by default. Expiration is automatic (the filter just looks at today's date), no daily job.
 - `list_id` — which list this task belongs to
 - `done` (bool)
 - `created_at`
@@ -184,6 +185,7 @@ Smallest version the author will actually use daily:
 - [done] Task on a list. Create (title), toggle done, delete, edit (title/description/due_date) at `/tasks/:id/edit`. Due dates render as a badge on the row.
 - [done] Reorder tasks within a list. Drag handle on each row; `POST /tasks/order` rewrites positions in a transaction. Sortable.js init script generalized via `[data-sortable] + data-reorder-url`.
 - [done] Tasks marked done stay on the list, crossed off; show/hide completed via `?show_done=1`.
+- [done] Snooze. Each task may have a `snooze_until` date. Snoozed tasks are hidden from the list page and `/due` and the sidenav next-due badge by default; revealed on the list page via `?show_snoozed=1`. Rows render with a "snoozed until YYYY-MM-DD" badge and slight dimming. Snooze expires automatically (filter is "snooze_until > today"). Edited via the "snooze until" input on the task edit page.
 - [done] Task → inbox item link. Preserved on creation via `/inbox/:id/tasks` and `/inbox/:id/accept`, and surfaced on the edit task page as a read-only "Originally captured…" card with the full `raw_content`. Survives the inbox item being discarded (status='processed'), since the row stays in the DB.
 - [done] Due dates surface as: (a) a badge on the row in list view, (b) a dedicated `/due` page (linked from the sidenav) that aggregates active tasks across all lists, sorted ascending by `due_date`, with overdue rows badged red. Tasks without a due date or done tasks are excluded.
 
@@ -257,7 +259,7 @@ Connect a real inbound-email service so emails sent to e.g. `inbox@mrjon.es` arr
 | Tech stack & architecture | [done] | Bun + Hono + SQLite + HTMX, deployed on `linode.mrjon.es:16916`. |
 | Data model (concrete) | [done] | SQL schema above. `position` lives on `tasks` as `REAL`. |
 | Project bootstrap | [done] | `package.json`, `tsconfig.json`, `.gitignore`, schema migration, minimal Hono server on port 16916. |
-| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 146 tests, all green. |
+| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 154 tests, all green. |
 | Email-forward ingest, Phase A | [done] | `POST /ingest/email`, shared-secret auth (header or query), mailparser-shaped JSON, subject on first line of `raw_content`. |
 | Email-forward ingest, Phase B | [TBD] | DNS at Gandi + ForwardEmail.net webhook config + production env var. |
 | MVP build | [in progress] | See checklist below. |

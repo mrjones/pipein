@@ -40,7 +40,8 @@ const SideNav: FC<{ activePath: string }> = ({ activePath }) => {
       >
         <span>due</span>
         {(() => {
-          const next = nextDueDate();
+          const today = new Date().toISOString().slice(0, 10);
+          const next = nextDueDate(today);
           if (!next) return null;
           const b = dueBadge(next);
           return (
@@ -109,6 +110,7 @@ export const Layout: FC<
       <meta charset="utf-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1" />
       <title>{title ? `${title} · pipein` : "pipein"}</title>
+      <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
       <link rel="stylesheet" href="/static/style.css" />
       <script src="/static/htmx.min.js" defer></script>
       <script src="/static/sortable.min.js" defer></script>

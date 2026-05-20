@@ -31,3 +31,14 @@ if (!hasPosition) {
   db.exec("UPDATE lists SET position = id WHERE position = 0");
 }
 db.exec("CREATE INDEX IF NOT EXISTS idx_lists_position ON lists(position)");
+
+// Migration: tasks.snooze_until was added later. For dev DBs that pre-date
+// it, add the column. New databases get it from schema.sql.
+const hasSnoozeUntil = db
+  .query<{ name: string }, []>(
+    "SELECT name FROM pragma_table_info('tasks') WHERE name='snooze_until'",
+  )
+  .get();
+if (!hasSnoozeUntil) {
+  db.exec("ALTER TABLE tasks ADD COLUMN snooze_until TEXT");
+}

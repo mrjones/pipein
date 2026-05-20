@@ -8,6 +8,7 @@ import {
   deleteTask,
   getTask,
   hasDoneTasks,
+  hasSnoozedTasks,
   reorderTasks,
   tasksForList,
   toggleDone,
@@ -24,6 +25,14 @@ export const tasksRouter = new Hono();
 
 function showDoneFromQuery(value: string | undefined): boolean {
   return value === "1" || value === "true";
+}
+
+function showSnoozedFromQuery(value: string | undefined): boolean {
+  return value === "1" || value === "true";
+}
+
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
 }
 
 function isHxRequest(c: Context): boolean {
@@ -43,20 +52,34 @@ function redirectBack(c: Context, fallback: string): Response {
   return c.redirect(fallback, 303);
 }
 
-function renderTasksFragment(listId: number, showDone: boolean) {
+function renderTasksFragment(
+  listId: number,
+  showDone: boolean,
+  showSnoozed: boolean,
+) {
+  const today = todayIso();
   return (
     <TasksFragment
       listId={listId}
-      tasks={tasksForList(listId, showDone)}
+      tasks={tasksForList(listId, {
+        includeDone: showDone,
+        includeSnoozed: showSnoozed,
+        today,
+      })}
       showDone={showDone}
+      showSnoozed={showSnoozed}
       hasDone={hasDoneTasks(listId)}
+      hasSnoozed={hasSnoozedTasks(listId, today)}
+      today={today}
     />
   );
 }
 
 tasksRouter.get("/due", (c) => {
-  const today = new Date().toISOString().slice(0, 10);
-  return c.html(<DuePage tasks={activeTasksWithDueDate()} today={today} />);
+  const today = todayIso();
+  return c.html(
+    <DuePage tasks={activeTasksWithDueDate(today)} today={today} />,
+  );
 });
 
 tasksRouter.get("/lists/:id", (c) => {
@@ -65,12 +88,21 @@ tasksRouter.get("/lists/:id", (c) => {
   const list = getList(id);
   if (!list) return c.text("not found", 404);
   const showDone = showDoneFromQuery(c.req.query("show_done"));
+  const showSnoozed = showSnoozedFromQuery(c.req.query("show_snoozed"));
+  const today = todayIso();
   return c.html(
     <ListPage
       list={list}
-      tasks={tasksForList(id, showDone)}
+      tasks={tasksForList(id, {
+        includeDone: showDone,
+        includeSnoozed: showSnoozed,
+        today,
+      })}
       showDone={showDone}
+      showSnoozed={showSnoozed}
       hasDone={hasDoneTasks(id)}
+      hasSnoozed={hasSnoozedTasks(id, today)}
+      today={today}
     />,
   );
 });
@@ -84,7 +116,8 @@ tasksRouter.post("/lists/:id/tasks", async (c) => {
   if (title.length === 0) return c.text("title required", 400);
   createTask(listId, title);
   const showDone = showDoneFromQuery(c.req.query("show_done"));
-  return c.html(renderTasksFragment(listId, showDone));
+  const showSnoozed = showSnoozedFromQuery(c.req.query("show_snoozed"));
+  return c.html(renderTasksFragment(listId, showDone, showSnoozed));
 });
 
 tasksRouter.post("/tasks/order", async (c) => {
@@ -106,7 +139,8 @@ tasksRouter.post("/tasks/:id/toggle", (c) => {
   toggleDone(id);
   if (isHxRequest(c)) {
     const showDone = showDoneFromQuery(c.req.query("show_done"));
-    return c.html(renderTasksFragment(task.list_id, showDone));
+    const showSnoozed = showSnoozedFromQuery(c.req.query("show_snoozed"));
+    return c.html(renderTasksFragment(task.list_id, showDone, showSnoozed));
   }
   return redirectBack(c, `/lists/${task.list_id}`);
 });
@@ -144,7 +178,14 @@ tasksRouter.post("/tasks/:id", async (c) => {
     due_date = dueRaw;
   }
 
-  updateTask(id, { title, description, due_date });
+  const snoozeRaw = String(form.get("snooze_until") ?? "").trim();
+  let snooze_until: string | null = null;
+  if (snoozeRaw.length > 0) {
+    if (!ISO_DATE.test(snoozeRaw)) return c.text("bad snooze_until", 400);
+    snooze_until = snoozeRaw;
+  }
+
+  updateTask(id, { title, description, due_date, snooze_until });
   return c.redirect(`/lists/${task.list_id}`, 303);
 });
 
@@ -156,7 +197,8 @@ tasksRouter.post("/tasks/:id/delete", (c) => {
   deleteTask(id);
   if (isHxRequest(c)) {
     const showDone = showDoneFromQuery(c.req.query("show_done"));
-    return c.html(renderTasksFragment(task.list_id, showDone));
+    const showSnoozed = showSnoozedFromQuery(c.req.query("show_snoozed"));
+    return c.html(renderTasksFragment(task.list_id, showDone, showSnoozed));
   }
   return redirectBack(c, `/lists/${task.list_id}`);
 });

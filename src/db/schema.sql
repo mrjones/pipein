@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   done_at          TEXT,
   position         REAL    NOT NULL,
   origin_inbox_id  INTEGER REFERENCES inbox_items(id) ON DELETE SET NULL,
-  created_at       TEXT    NOT NULL DEFAULT (datetime('now'))
+  created_at       TEXT    NOT NULL DEFAULT (datetime('now')),
+  snooze_until     TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_list   ON tasks(list_id, position);

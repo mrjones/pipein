@@ -4,60 +4,103 @@ import type { ListRow } from "../db/lists.ts";
 import type { DueTaskRow, TaskRow } from "../db/tasks.ts";
 import { Layout } from "./layout.tsx";
 
-const TaskRowItem: FC<{ task: TaskRow; showDone: boolean }> = ({
-  task,
-  showDone,
-}) => (
-  <li class={task.done === 1 ? "task done" : "task"} data-id={task.id}>
-    <span class="drag" aria-label="reorder">
-      ⋮⋮
-    </span>
-    <button
-      class="check"
-      aria-label={task.done === 1 ? "mark not done" : "mark done"}
-      hx-post={`/tasks/${task.id}/toggle?show_done=${showDone ? 1 : 0}`}
-      hx-target="#tasks-area"
-      hx-swap="outerHTML"
-    >
-      {task.done === 1 ? "✓" : "○"}
-    </button>
-    <a class="title" href={`/tasks/${task.id}/edit`}>
-      {task.title}
-    </a>
-    {task.due_date ? <span class="due">{task.due_date}</span> : null}
-    <button
-      class="danger"
-      hx-post={`/tasks/${task.id}/delete?show_done=${showDone ? 1 : 0}`}
-      hx-target="#tasks-area"
-      hx-swap="outerHTML"
-    >
-      delete
-    </button>
-  </li>
-);
+function rowState(task: TaskRow, today: string): "done" | "snoozed" | "active" {
+  if (task.done === 1) return "done";
+  if (task.snooze_until && task.snooze_until > today) return "snoozed";
+  return "active";
+}
+
+const TaskRowItem: FC<{
+  task: TaskRow;
+  showDone: boolean;
+  showSnoozed: boolean;
+  today: string;
+}> = ({ task, showDone, showSnoozed, today }) => {
+  const state = rowState(task, today);
+  const stateParams = `show_done=${showDone ? 1 : 0}&show_snoozed=${
+    showSnoozed ? 1 : 0
+  }`;
+  const classes = ["task"];
+  if (state === "done") classes.push("done");
+  if (state === "snoozed") classes.push("snoozed");
+  return (
+    <li class={classes.join(" ")} data-id={task.id}>
+      <span class="drag" aria-label="reorder">
+        ⋮⋮
+      </span>
+      <button
+        class="check"
+        aria-label={task.done === 1 ? "mark not done" : "mark done"}
+        hx-post={`/tasks/${task.id}/toggle?${stateParams}`}
+        hx-target="#tasks-area"
+        hx-swap="outerHTML"
+      >
+        {task.done === 1 ? "✓" : "○"}
+      </button>
+      <a class="title" href={`/tasks/${task.id}/edit`}>
+        {task.title}
+      </a>
+      {state === "snoozed" && (
+        <span class="snooze-until">snoozed until {task.snooze_until}</span>
+      )}
+      {task.due_date ? <span class="due">{task.due_date}</span> : null}
+      <button
+        class="danger"
+        hx-post={`/tasks/${task.id}/delete?${stateParams}`}
+        hx-target="#tasks-area"
+        hx-swap="outerHTML"
+      >
+        delete
+      </button>
+    </li>
+  );
+};
+
+function toggleHref(
+  flip: "done" | "snoozed",
+  showDone: boolean,
+  showSnoozed: boolean,
+): string {
+  const nextDone = flip === "done" ? !showDone : showDone;
+  const nextSnoozed = flip === "snoozed" ? !showSnoozed : showSnoozed;
+  return `?show_done=${nextDone ? 1 : 0}&show_snoozed=${nextSnoozed ? 1 : 0}`;
+}
 
 export const TasksFragment: FC<{
   listId: number;
   tasks: TaskRow[];
   showDone: boolean;
+  showSnoozed: boolean;
   hasDone: boolean;
-}> = ({ tasks, showDone, hasDone }) => (
+  hasSnoozed: boolean;
+  today: string;
+}> = ({ tasks, showDone, showSnoozed, hasDone, hasSnoozed, today }) => (
   <div id="tasks-area">
     {tasks.length === 0 ? (
       <p class="empty">No tasks yet.</p>
     ) : (
       <ul class="tasks" data-sortable="tasks" data-reorder-url="/tasks/order">
         {tasks.map((t) => (
-          <TaskRowItem task={t} showDone={showDone} />
+          <TaskRowItem
+            task={t}
+            showDone={showDone}
+            showSnoozed={showSnoozed}
+            today={today}
+          />
         ))}
       </ul>
     )}
-    {(hasDone || showDone) && (
-      <p class="toggle-done">
-        {showDone ? (
-          <a href="?show_done=0">hide completed</a>
-        ) : (
-          <a href="?show_done=1">show completed</a>
+    {(hasSnoozed || showSnoozed || hasDone || showDone) && (
+      <p class="toggles">
+        {(hasSnoozed || showSnoozed) && (
+          <a href={toggleHref("snoozed", showDone, showSnoozed)}>
+            {showSnoozed ? "hide snoozed" : "show snoozed"}
+          </a>
+        )}
+        {(hasDone || showDone) && (
+          <a href={toggleHref("done", showDone, showSnoozed)}>
+            {showDone ? "hide completed" : "show completed"}
+          </a>
         )}
       </p>
     )}
@@ -68,13 +111,16 @@ export const ListPage: FC<{
   list: ListRow;
   tasks: TaskRow[];
   showDone: boolean;
+  showSnoozed: boolean;
   hasDone: boolean;
-}> = ({ list, tasks, showDone, hasDone }) => (
+  hasSnoozed: boolean;
+  today: string;
+}> = ({ list, tasks, showDone, showSnoozed, hasDone, hasSnoozed, today }) => (
   <Layout title={list.name} activePath={`/lists/${list.id}`}>
     <h1>{list.name}</h1>
     <form
       class="inline"
-      hx-post={`/lists/${list.id}/tasks?show_done=${showDone ? 1 : 0}`}
+      hx-post={`/lists/${list.id}/tasks?show_done=${showDone ? 1 : 0}&show_snoozed=${showSnoozed ? 1 : 0}`}
       hx-target="#tasks-area"
       hx-swap="outerHTML"
       hx-on--after-request="this.reset(); this.querySelector('input').focus()"
@@ -93,7 +139,10 @@ export const ListPage: FC<{
       listId={list.id}
       tasks={tasks}
       showDone={showDone}
+      showSnoozed={showSnoozed}
       hasDone={hasDone}
+      hasSnoozed={hasSnoozed}
+      today={today}
     />
   </Layout>
 );
@@ -180,6 +229,14 @@ export const EditTaskPage: FC<{
           type="date"
           name="due_date"
           value={task.due_date ?? ""}
+        />
+      </label>
+      <label>
+        <span>snooze until</span>
+        <input
+          type="date"
+          name="snooze_until"
+          value={task.snooze_until ?? ""}
         />
       </label>
       <div class="actions">

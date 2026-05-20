@@ -11,7 +11,11 @@ export interface TaskRow {
   position: number;
   origin_inbox_id: number | null;
   created_at: string;
+  snooze_until: string | null;
 }
+
+const COLS =
+  "id, list_id, title, description, due_date, done, done_at, position, origin_inbox_id, created_at, snooze_until";
 
 export function hasDoneTasks(listId: number): boolean {
   const row = db
@@ -22,28 +26,84 @@ export function hasDoneTasks(listId: number): boolean {
   return (row?.n ?? 0) > 0;
 }
 
-export function tasksForList(listId: number, includeDone: boolean): TaskRow[] {
-  const sql = includeDone
-    ? `SELECT id, list_id, title, description, due_date, done, done_at, position, origin_inbox_id, created_at
-       FROM tasks
-       WHERE list_id = ?
-       ORDER BY done ASC,
-                CASE WHEN done = 0 THEN position END ASC,
-                CASE WHEN done = 1 THEN done_at END DESC`
-    : `SELECT id, list_id, title, description, due_date, done, done_at, position, origin_inbox_id, created_at
-       FROM tasks
-       WHERE list_id = ? AND done = 0
-       ORDER BY position ASC`;
-  return db.query<TaskRow, [number]>(sql).all(listId);
+export function hasSnoozedTasks(listId: number, today: string): boolean {
+  const row = db
+    .query<{ n: number }, [number, string]>(
+      "SELECT COUNT(*) AS n FROM tasks WHERE list_id = ? AND done = 0 AND snooze_until IS NOT NULL AND snooze_until > ?",
+    )
+    .get(listId, today);
+  return (row?.n ?? 0) > 0;
+}
+
+export interface TasksForListOptions {
+  includeSnoozed?: boolean;
+  includeDone?: boolean;
+  today?: string;
+}
+
+// Returns tasks in three logical sections, concatenated:
+//   1. active   (done=0, snooze elapsed or null), ordered by position
+//   2. snoozed  (done=0, snooze_until in future), ordered by snooze_until ASC
+//   3. done     (done=1), ordered by done_at DESC
+// Sections 2 and 3 are gated by the includeSnoozed/includeDone flags.
+//
+// `today` is the YYYY-MM-DD string used as the boundary for snooze. When
+// `includeSnoozed` is omitted/true the snooze filter is inert anyway (we
+// add all snoozed tasks), so callers can leave `today` undefined in that
+// case. Callers that pass `includeSnoozed: false` should pass `today`.
+export function tasksForList(
+  listId: number,
+  options: TasksForListOptions = {},
+): TaskRow[] {
+  const includeSnoozed = options.includeSnoozed ?? true;
+  const includeDone = options.includeDone ?? false;
+  const today = options.today ?? "9999-12-31";
+
+  const out: TaskRow[] = [];
+
+  out.push(
+    ...db
+      .query<TaskRow, [number, string]>(
+        `SELECT ${COLS} FROM tasks
+         WHERE list_id = ? AND done = 0
+           AND (snooze_until IS NULL OR snooze_until <= ?)
+         ORDER BY position ASC, id ASC`,
+      )
+      .all(listId, today),
+  );
+
+  if (includeSnoozed) {
+    out.push(
+      ...db
+        .query<TaskRow, [number, string]>(
+          `SELECT ${COLS} FROM tasks
+           WHERE list_id = ? AND done = 0
+             AND snooze_until IS NOT NULL AND snooze_until > ?
+           ORDER BY snooze_until ASC, position ASC, id ASC`,
+        )
+        .all(listId, today),
+    );
+  }
+
+  if (includeDone) {
+    out.push(
+      ...db
+        .query<TaskRow, [number]>(
+          `SELECT ${COLS} FROM tasks
+           WHERE list_id = ? AND done = 1
+           ORDER BY done_at DESC, position ASC, id ASC`,
+        )
+        .all(listId),
+    );
+  }
+
+  return out;
 }
 
 export function getTask(id: number): TaskRow | null {
   return (
     db
-      .query<TaskRow, [number]>(
-        `SELECT id, list_id, title, description, due_date, done, done_at, position, origin_inbox_id, created_at
-         FROM tasks WHERE id = ?`,
-      )
+      .query<TaskRow, [number]>(`SELECT ${COLS} FROM tasks WHERE id = ?`)
       .get(id) ?? null
   );
 }
@@ -82,7 +142,7 @@ export function createTask(
     >(
       `INSERT INTO tasks (list_id, title, due_date, position, origin_inbox_id)
        VALUES (?, ?, ?, ?, ?)
-       RETURNING id, list_id, title, description, due_date, done, done_at, position, origin_inbox_id, created_at`,
+       RETURNING ${COLS}`,
     )
     .get(
       listId,
@@ -93,54 +153,36 @@ export function createTask(
     )!;
 }
 
-export function reorderTasks(ids: number[]): void {
-  const update = db.prepare<unknown, [number, number]>(
-    "UPDATE tasks SET position = ? WHERE id = ?",
-  );
-  const tx = db.transaction((orderedIds: number[]) => {
-    orderedIds.forEach((id, idx) => {
-      update.run(idx + 1, id);
-    });
-  });
-  tx(ids);
-}
-
 export interface DueTaskRow extends TaskRow {
   list_name: string;
 }
 
-export function nextDueDate(): string | null {
+export function nextDueDate(today: string): string | null {
   const row = db
-    .query<{ next_due: string | null }, []>(
-      "SELECT MIN(due_date) AS next_due FROM tasks WHERE done = 0 AND due_date IS NOT NULL",
+    .query<{ next_due: string | null }, [string]>(
+      `SELECT MIN(due_date) AS next_due FROM tasks
+       WHERE done = 0
+         AND due_date IS NOT NULL
+         AND (snooze_until IS NULL OR snooze_until <= ?)`,
     )
-    .get();
+    .get(today);
   return row?.next_due ?? null;
 }
 
-export function activeTasksWithDueDate(): DueTaskRow[] {
+export function activeTasksWithDueDate(today: string): DueTaskRow[] {
   return db
-    .query<DueTaskRow, []>(
+    .query<DueTaskRow, [string]>(
       `SELECT t.id, t.list_id, t.title, t.description, t.due_date,
               t.done, t.done_at, t.position, t.origin_inbox_id, t.created_at,
-              l.name AS list_name
+              t.snooze_until, l.name AS list_name
        FROM tasks t
        JOIN lists l ON l.id = t.list_id
-       WHERE t.done = 0 AND t.due_date IS NOT NULL
+       WHERE t.done = 0
+         AND t.due_date IS NOT NULL
+         AND (t.snooze_until IS NULL OR t.snooze_until <= ?)
        ORDER BY t.due_date ASC, t.position ASC, t.id ASC`,
     )
-    .all();
-}
-
-export function tasksFromInboxItem(inboxId: number): TaskRow[] {
-  return db
-    .query<TaskRow, [number]>(
-      `SELECT id, list_id, title, description, due_date, done, done_at, position, origin_inbox_id, created_at
-       FROM tasks
-       WHERE origin_inbox_id = ?
-       ORDER BY created_at ASC, id ASC`,
-    )
-    .all(inboxId);
+    .all(today);
 }
 
 export function toggleDone(id: number): void {
@@ -160,13 +202,44 @@ export interface TaskUpdate {
   title: string;
   description: string | null;
   due_date: string | null;
+  snooze_until: string | null;
 }
 
 export function updateTask(id: number, fields: TaskUpdate): void {
-  db.query<unknown, [string, string | null, string | null, number]>(
+  db.query<
+    unknown,
+    [string, string | null, string | null, string | null, number]
+  >(
     `UPDATE tasks
-     SET title = ?, description = ?, due_date = ?
+     SET title = ?, description = ?, due_date = ?, snooze_until = ?
      WHERE id = ?`,
-  ).run(fields.title, fields.description, fields.due_date, id);
+  ).run(
+    fields.title,
+    fields.description,
+    fields.due_date,
+    fields.snooze_until,
+    id,
+  );
 }
 
+export function reorderTasks(ids: number[]): void {
+  const update = db.prepare<unknown, [number, number]>(
+    "UPDATE tasks SET position = ? WHERE id = ?",
+  );
+  const tx = db.transaction((orderedIds: number[]) => {
+    orderedIds.forEach((id, idx) => {
+      update.run(idx + 1, id);
+    });
+  });
+  tx(ids);
+}
+
+export function tasksFromInboxItem(inboxId: number): TaskRow[] {
+  return db
+    .query<TaskRow, [number]>(
+      `SELECT ${COLS} FROM tasks
+       WHERE origin_inbox_id = ?
+       ORDER BY created_at ASC, id ASC`,
+    )
+    .all(inboxId);
+}

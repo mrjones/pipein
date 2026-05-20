@@ -760,12 +760,28 @@ ul.due-list li.task .due.overdue {
   border-color: var(--danger);
 }
 
-p.toggle-done {
+p.toggle-done,
+p.toggles {
   margin: 1rem 0 0;
   font-size: 0.9rem;
+  display: flex;
+  gap: 1rem;
 }
-p.toggle-done a {
+p.toggle-done a,
+p.toggles a {
   color: var(--muted);
   text-decoration: none;
 }
-p.toggle-done a:hover { color: var(--accent); }
+p.toggle-done a:hover,
+p.toggles a:hover { color: var(--accent); }
+
+ul.tasks li.task.snoozed {
+  opacity: 0.6;
+}
+ul.tasks li.task .snooze-until {
+  flex: 0 0 auto;
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-style: italic;
+  font-variant-numeric: tabular-nums;
+}

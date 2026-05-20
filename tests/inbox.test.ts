@@ -119,6 +119,17 @@ describe("layout chrome", () => {
     expect(html).toContain('href="/lists"');
   });
 
+  test("favicon link is in head and file is served", async () => {
+    const html = await (await get("/inbox")).text();
+    expect(html).toContain('href="/static/favicon.svg"');
+    expect(html).toContain('rel="icon"');
+    const res = await get("/static/favicon.svg");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("svg");
+    const svg = await res.text();
+    expect(svg).toContain("<svg");
+  });
+
   test("active class is applied to the current page in sidenav", async () => {
     const inboxHtml = await (await get("/inbox")).text();
     expect(inboxHtml).toMatch(
@@ -268,7 +279,7 @@ describe("POST /inbox/:id/tasks", () => {
       list_id: String(listId),
       due_date: "",
     });
-    const titles = tasksForList(listId, false).map((t) => t.title);
+    const titles = tasksForList(listId).map((t) => t.title);
     expect(titles[0]).toBe("from-process");
   });
 
@@ -302,7 +313,7 @@ describe("POST /inbox/:id/tasks", () => {
       due_date: "",
     });
     expect(getInboxItem(inboxId)!.status).toBe("unprocessed");
-    expect(tasksForList(listId, false)).toHaveLength(2);
+    expect(tasksForList(listId)).toHaveLength(2);
   });
 });
 
@@ -397,7 +408,7 @@ describe("POST /inbox/:id/accept", () => {
     await postForm("/inbox", { raw_content: "newly accepted" });
     const inboxId = listInboxItems("unprocessed")[0]!.id;
     await postForm(`/inbox/${inboxId}/accept`, { list_id: String(listId) });
-    const titles = tasksForList(listId, false).map((t) => t.title);
+    const titles = tasksForList(listId).map((t) => t.title);
     expect(titles[0]).toBe("newly accepted");
     expect(titles).toEqual(["newly accepted", "older A", "older B"]);
   });
@@ -409,7 +420,7 @@ describe("POST /inbox/:id/accept", () => {
       const inboxId = listInboxItems("unprocessed")[0]!.id;
       await postForm(`/inbox/${inboxId}/accept`, { list_id: String(listId) });
     }
-    expect(tasksForList(listId, false).map((t) => t.title)).toEqual([
+    expect(tasksForList(listId).map((t) => t.title)).toEqual([
       "third",
       "second",
       "first",

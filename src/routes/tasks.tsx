@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import { Hono } from "hono";
+import { getInboxItem } from "../db/inbox.ts";
 import { getList } from "../db/lists.ts";
 import {
   activeTasksWithDueDate,
@@ -119,7 +120,8 @@ tasksRouter.get("/tasks/:id/edit", (c) => {
   if (!task) return c.text("not found", 404);
   const list = getList(task.list_id);
   if (!list) return c.text("list not found", 404);
-  return c.html(<EditTaskPage task={task} list={list} />);
+  const origin = task.origin_inbox_id ? getInboxItem(task.origin_inbox_id) : null;
+  return c.html(<EditTaskPage task={task} list={list} origin={origin} />);
 });
 
 tasksRouter.post("/tasks/:id", async (c) => {

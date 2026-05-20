@@ -126,9 +126,9 @@ export const ProcessPage: FC<{
             type="submit"
             formaction={`/inbox/${item.id}/tasks?finish=1`}
           >
-            add task and mark processed
+            add task & discard
           </button>
-          <button type="submit">add task (don't mark processed)</button>
+          <button type="submit">add task & don't discard</button>
         </div>
       </form>
     )}
@@ -138,7 +138,7 @@ export const ProcessPage: FC<{
       action={`/inbox/${item.id}/process`}
       class="drop-form"
     >
-      <button type="submit">mark processed (no task)</button>
+      <button type="submit">discard (no task)</button>
     </form>
   </Layout>
 );

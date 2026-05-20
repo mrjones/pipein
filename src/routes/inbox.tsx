@@ -74,7 +74,7 @@ inboxRouter.post("/inbox/:id/tasks", async (c) => {
     dueDate = dueRaw;
   }
 
-  createTask(listId, title, { originInboxId: id, dueDate });
+  createTask(listId, title, { originInboxId: id, dueDate, atTop: true });
 
   if (c.req.query("finish") === "1") {
     markProcessed(id);
@@ -107,7 +107,7 @@ inboxRouter.post("/inbox/:id/accept", async (c) => {
   const title = firstLine.trim();
   if (title.length === 0) return c.text("empty title", 400);
 
-  createTask(listId, title, { originInboxId: id });
+  createTask(listId, title, { originInboxId: id, atTop: true });
   markProcessed(id);
 
   const ref = c.req.header("referer");

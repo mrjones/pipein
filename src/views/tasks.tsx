@@ -1,4 +1,5 @@
 import type { FC } from "hono/jsx";
+import type { InboxItemRow } from "../db/inbox.ts";
 import type { ListRow } from "../db/lists.ts";
 import type { DueTaskRow, TaskRow } from "../db/tasks.ts";
 import { Layout } from "./layout.tsx";
@@ -146,10 +147,11 @@ export const DuePage: FC<{ tasks: DueTaskRow[]; today: string }> = ({
   </Layout>
 );
 
-export const EditTaskPage: FC<{ task: TaskRow; list: ListRow }> = ({
-  task,
-  list,
-}) => (
+export const EditTaskPage: FC<{
+  task: TaskRow;
+  list: ListRow;
+  origin?: InboxItemRow | null;
+}> = ({ task, list, origin }) => (
   <Layout title={`edit · ${task.title}`} activePath={`/lists/${list.id}`}>
     <p class="crumbs">
       <a href={`/lists/${list.id}`}>← {list.name}</a>
@@ -187,5 +189,13 @@ export const EditTaskPage: FC<{ task: TaskRow; list: ListRow }> = ({
         </a>
       </div>
     </form>
+    {origin && (
+      <details class="origin-details">
+        <summary>
+          Originally captured {origin.created_at} · {origin.source}
+        </summary>
+        <pre>{origin.raw_content}</pre>
+      </details>
+    )}
   </Layout>
 );

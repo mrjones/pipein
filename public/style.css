@@ -622,6 +622,39 @@ section.raw-card .meta {
   font-size: 0.8rem;
 }
 
+details.origin-details {
+  margin: 2rem 0 0;
+  border-top: 1px solid var(--border);
+  padding-top: 1rem;
+}
+details.origin-details summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.9rem;
+  list-style: none;
+}
+details.origin-details summary::before {
+  content: "▸ ";
+  display: inline-block;
+  width: 1rem;
+}
+details.origin-details[open] summary::before {
+  content: "▾ ";
+}
+details.origin-details summary:hover {
+  color: var(--accent);
+}
+details.origin-details pre {
+  margin: 0.8rem 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: inherit;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.8rem 1rem;
+}
+
 ul.from-inbox {
   list-style: none;
   padding: 0;

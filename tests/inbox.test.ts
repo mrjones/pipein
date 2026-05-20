@@ -6,7 +6,10 @@ import {
   unprocessedCount,
 } from "../src/db/inbox.ts";
 import { createList } from "../src/db/lists.ts";
-import { tasksForList, tasksFromInboxItem } from "../src/db/tasks.ts";
+import {
+  tasksForList,
+  tasksFromInboxItem,
+} from "../src/db/tasks.ts";
 import { get, postForm, resetDb } from "./helpers.ts";
 
 beforeEach(() => {
@@ -159,20 +162,20 @@ describe("GET /inbox/:id (process page)", () => {
     expect(html).toContain(`/inbox/${id}/tasks?finish=1`);
     expect(html).toContain(`/inbox/${id}/process`);
 
-    const idxAddFinish = html.indexOf("add task and mark processed");
-    const idxAdd = html.indexOf("add task (don&#39;t mark processed)");
-    const idxNoTask = html.indexOf("mark processed (no task)");
+    const idxAddFinish = html.indexOf("add task &amp; discard");
+    const idxAdd = html.indexOf("add task &amp; don&#39;t discard");
+    const idxNoTask = html.indexOf("discard (no task)");
     expect(idxAddFinish).toBeGreaterThan(-1);
     expect(idxAdd).toBeGreaterThan(idxAddFinish);
     expect(idxNoTask).toBeGreaterThan(idxAdd);
   });
 
-  test("mark-processed-no-task button is shown even when no lists exist", async () => {
+  test("discard-no-task button is shown even when no lists exist", async () => {
     await postForm("/inbox", { raw_content: "x" });
     const id = listInboxItems("unprocessed")[0]!.id;
     const html = await (await get(`/inbox/${id}`)).text();
     expect(html).toContain("Create a");
-    expect(html).toContain("mark processed (no task)");
+    expect(html).toContain("discard (no task)");
     expect(html).toContain(`/inbox/${id}/process`);
   });
 
@@ -253,6 +256,20 @@ describe("POST /inbox/:id/tasks", () => {
       due_date: "soon",
     });
     expect(res.status).toBe(400);
+  });
+
+  test("tasks created from the process page also land at the top", async () => {
+    const listId = createList("L").id;
+    await postForm(`/lists/${listId}/tasks`, { title: "older" });
+    await postForm("/inbox", { raw_content: "x" });
+    const inboxId = listInboxItems("unprocessed")[0]!.id;
+    await postForm(`/inbox/${inboxId}/tasks`, {
+      title: "from-process",
+      list_id: String(listId),
+      due_date: "",
+    });
+    const titles = tasksForList(listId, false).map((t) => t.title);
+    expect(titles[0]).toBe("from-process");
   });
 
   test("?finish=1 creates the task AND marks the item processed", async () => {
@@ -369,6 +386,34 @@ describe("POST /inbox/:id/accept", () => {
     expect(tasks[0]!.title).toBe("buy milk");
     expect(tasks[0]!.list_id).toBe(listId);
     expect(tasks[0]!.origin_inbox_id).toBe(inboxId);
+  });
+
+  test("accepted tasks land at the top of the list", async () => {
+    const listId = createList("Errands").id;
+    // Pre-populate the list with two existing tasks (manual creation, bottom).
+    await postForm(`/lists/${listId}/tasks`, { title: "older A" });
+    await postForm(`/lists/${listId}/tasks`, { title: "older B" });
+    // Now accept from inbox.
+    await postForm("/inbox", { raw_content: "newly accepted" });
+    const inboxId = listInboxItems("unprocessed")[0]!.id;
+    await postForm(`/inbox/${inboxId}/accept`, { list_id: String(listId) });
+    const titles = tasksForList(listId, false).map((t) => t.title);
+    expect(titles[0]).toBe("newly accepted");
+    expect(titles).toEqual(["newly accepted", "older A", "older B"]);
+  });
+
+  test("multiple accepts land newest-on-top", async () => {
+    const listId = createList("L").id;
+    for (const s of ["first", "second", "third"]) {
+      await postForm("/inbox", { raw_content: s });
+      const inboxId = listInboxItems("unprocessed")[0]!.id;
+      await postForm(`/inbox/${inboxId}/accept`, { list_id: String(listId) });
+    }
+    expect(tasksForList(listId, false).map((t) => t.title)).toEqual([
+      "third",
+      "second",
+      "first",
+    ]);
   });
 
   test("title comes from the first line of raw_content (truncated)", async () => {

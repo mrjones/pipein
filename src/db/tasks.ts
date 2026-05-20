@@ -51,6 +51,7 @@ export function getTask(id: number): TaskRow | null {
 export interface NewTaskOptions {
   originInboxId?: number | null;
   dueDate?: string | null;
+  atTop?: boolean;
 }
 
 export function createTask(
@@ -58,12 +59,22 @@ export function createTask(
   title: string,
   options: NewTaskOptions = {},
 ): TaskRow {
-  const max = db
-    .query<{ max_pos: number | null }, [number]>(
-      "SELECT MAX(position) AS max_pos FROM tasks WHERE list_id = ?",
-    )
-    .get(listId);
-  const position = (max?.max_pos ?? 0) + 1.0;
+  let position: number;
+  if (options.atTop) {
+    const min = db
+      .query<{ min_pos: number | null }, [number]>(
+        "SELECT MIN(position) AS min_pos FROM tasks WHERE list_id = ?",
+      )
+      .get(listId);
+    position = (min?.min_pos ?? 1) - 1.0;
+  } else {
+    const max = db
+      .query<{ max_pos: number | null }, [number]>(
+        "SELECT MAX(position) AS max_pos FROM tasks WHERE list_id = ?",
+      )
+      .get(listId);
+    position = (max?.max_pos ?? 0) + 1.0;
+  }
   return db
     .query<
       TaskRow,

@@ -408,6 +408,50 @@ describe("GET /tasks/:id/edit", () => {
     const res = await get("/tasks/9999/edit");
     expect(res.status).toBe(404);
   });
+
+  test("shows the origin inbox content for tasks created from the inbox", async () => {
+    const { listInboxItems } = await import("../src/db/inbox.ts");
+    await postForm("/inbox", {
+      raw_content: "long capture body\nwith details on multiple lines",
+    });
+    const inboxId = listInboxItems("unprocessed")[0]!.id;
+    await postForm(`/inbox/${inboxId}/accept`, { list_id: String(listId) });
+
+    const task = tasksForList(listId, false)[0]!;
+    expect(task.origin_inbox_id).toBe(inboxId);
+
+    const html = await (await get(`/tasks/${task.id}/edit`)).text();
+    // Wrapped in a <details> zippy, closed by default (no `open` attribute).
+    expect(html).toContain('class="origin-details"');
+    expect(html).toMatch(/<details[^>]*class="origin-details"(?![^>]*\bopen)/);
+    expect(html).toContain("<summary>");
+    expect(html).toContain("Originally captured");
+    expect(html).toContain("long capture body");
+    expect(html).toContain("with details on multiple lines");
+    // And it appears AFTER the form (below the task), not above.
+    const idxForm = html.indexOf("</form>");
+    const idxOrigin = html.indexOf("origin-details");
+    expect(idxOrigin).toBeGreaterThan(idxForm);
+  });
+
+  test("does not show an origin section when origin_inbox_id is null", async () => {
+    await postForm(`/lists/${listId}/tasks`, { title: "manual task" });
+    const id = tasksForList(listId, false)[0]!.id;
+    const html = await (await get(`/tasks/${id}/edit`)).text();
+    expect(html).not.toContain("origin-details");
+    expect(html).not.toContain("Originally captured");
+  });
+
+  test("origin content survives the inbox item being discarded", async () => {
+    await postForm("/inbox", { raw_content: "soon-to-be-discarded" });
+    const { listInboxItems } = await import("../src/db/inbox.ts");
+    const inboxId = listInboxItems("unprocessed")[0]!.id;
+    await postForm(`/inbox/${inboxId}/accept`, { list_id: String(listId) });
+    // The accept already marks it processed. Verify the breadcrumb still resolves.
+    const task = tasksForList(listId, false)[0]!;
+    const html = await (await get(`/tasks/${task.id}/edit`)).text();
+    expect(html).toContain("soon-to-be-discarded");
+  });
 });
 
 describe("POST /tasks/:id (save edit)", () => {

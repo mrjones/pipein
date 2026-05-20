@@ -179,12 +179,12 @@ Smallest version the author will actually use daily:
 
 - [done] Text-based capture: `/inbox` page with a textarea; `POST /inbox` creates an `inbox_items` row with `source='text'`, `status='unprocessed'`. Home page shows an inbox link with unprocessed badge.
 - [done] Inbox view: `/inbox` lists unprocessed items; each links to its process page and offers two quick actions per row — **accept** (a `<select>` of lists; picking one creates a task with title from first line, marks the inbox item processed) and **discard** (renamed from "mark processed"; same underlying `POST /inbox/:id/process`). Hard delete was removed; everything stays in the DB as `status='processed'`.
-- [done] Inbox processing: `/inbox/:id` shows raw content + tasks already created from this item + form to add another (title, list dropdown, optional due date). Each created task is a real, live task linked via `origin_inbox_id`. Three buttons in this order: **add task and mark processed** (`POST /inbox/:id/tasks?finish=1`), **add task (don't mark processed)** (`POST /inbox/:id/tasks`), **mark processed (no task)** (`POST /inbox/:id/process`). Naturally supports 0..N tasks per inbox item.
+- [done] Inbox processing: `/inbox/:id` shows raw content + tasks already created from this item + form to add another (title, list dropdown, optional due date). Each created task is a real, live task linked via `origin_inbox_id`. Three buttons in this order: **add task & discard** (`POST /inbox/:id/tasks?finish=1`), **add task & don't discard** (`POST /inbox/:id/tasks`), **discard (no task)** (`POST /inbox/:id/process`). Naturally supports 0..N tasks per inbox item. Underlying route paths and DB `status='processed'` are unchanged — only the user-facing labels say "discard". Inbox-derived tasks (both quick-accept and process-page) land at the **top** of the target list (`createTask({ atTop: true })` — `MIN(position) - 1`); direct creation via the list-page "add task" form still goes to the bottom.
 - [done] Multiple user-managed lists: create, rename (inline on `/lists`), delete, drag-to-reorder (Sortable.js, persisted to `lists.position` REAL).
 - [done] Task on a list. Create (title), toggle done, delete, edit (title/description/due_date) at `/tasks/:id/edit`. Due dates render as a badge on the row.
 - [done] Reorder tasks within a list. Drag handle on each row; `POST /tasks/order` rewrites positions in a transaction. Sortable.js init script generalized via `[data-sortable] + data-reorder-url`.
 - [done] Tasks marked done stay on the list, crossed off; show/hide completed via `?show_done=1`.
-- [in progress] Task → inbox item link is preserved (set on creation via `/inbox/:id/tasks`) and viewable from the process page. **Remaining:** showing the link from the task's edit page (round-trip back to the originating inbox item).
+- [done] Task → inbox item link. Preserved on creation via `/inbox/:id/tasks` and `/inbox/:id/accept`, and surfaced on the edit task page as a read-only "Originally captured…" card with the full `raw_content`. Survives the inbox item being discarded (status='processed'), since the row stays in the DB.
 - [done] Due dates surface as: (a) a badge on the row in list view, (b) a dedicated `/due` page (linked from the sidenav) that aggregates active tasks across all lists, sorted ascending by `due_date`, with overdue rows badged red. Tasks without a due date or done tasks are excluded.
 
 ### Explicitly out of MVP
@@ -257,7 +257,7 @@ Connect a real inbound-email service so emails sent to e.g. `inbox@mrjon.es` arr
 | Tech stack & architecture | [done] | Bun + Hono + SQLite + HTMX, deployed on `linode.mrjon.es:16916`. |
 | Data model (concrete) | [done] | SQL schema above. `position` lives on `tasks` as `REAL`. |
 | Project bootstrap | [done] | `package.json`, `tsconfig.json`, `.gitignore`, schema migration, minimal Hono server on port 16916. |
-| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 137 tests, all green. |
+| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 146 tests, all green. |
 | Email-forward ingest, Phase A | [done] | `POST /ingest/email`, shared-secret auth (header or query), mailparser-shaped JSON, subject on first line of `raw_content`. |
 | Email-forward ingest, Phase B | [TBD] | DNS at Gandi + ForwardEmail.net webhook config + production env var. |
 | MVP build | [in progress] | See checklist below. |

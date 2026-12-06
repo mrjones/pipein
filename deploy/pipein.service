@@ -1,0 +1,25 @@
+# pipein as a systemd *user* unit. Linger is enabled for mrjones, so it starts
+# at boot and keeps running with nobody logged in.
+#
+# Install:  systemctl --user link ~/src/pipein/deploy/pipein.service
+#           systemctl --user enable --now pipein
+# Logs:     journalctl --user -u pipein -f
+
+[Unit]
+Description=pipein — inbox/task web app on :16916
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=exec
+# server.ts resolves ./public and data/ relative to the repo root.
+WorkingDirectory=%h/src/pipein
+ExecStart=%h/.bun/bin/bun run server.ts
+Restart=always
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

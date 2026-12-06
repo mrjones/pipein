@@ -93,7 +93,7 @@ Client-server. One server, one SQLite file, one web frontend. No SPA, no separat
 ### Deployment
 - **Host:** this machine (`linode.mrjon.es`).
 - **Port:** **16916**, exposed publicly over plain HTTP for MVP.
-- **Process:** systemd unit running `bun server.ts`. (`tmux` acceptable as a pre-systemd stopgap.)
+- **Process:** [done] systemd *user* unit `deploy/pipein.service` (linked into `~/.config/systemd/user/`, enabled, linger on). `Restart=always`, starts at boot. Restart after a code change: `systemctl --user restart pipein`. Logs: `journalctl --user -u pipein`.
 - **TLS:** not in MVP. Will be added (likely via Caddy as a reverse proxy) before the app is trusted with anything sensitive.
 - **Auth:** not in MVP. Same caveat as TLS — the user has committed not to put anything sensitive in until both are in place.
 - **Backups:** deferred. SQLite file is one `cp` away whenever we want one.
@@ -249,7 +249,7 @@ Connect a real inbound-email service so emails sent to e.g. `inbox@mrjon.es` arr
 ## Backlog (operational)
 
 - **TLS.** Add a Caddy reverse proxy in front, auto-provisioning Let's Encrypt. Should land *before* anything sensitive flows through the app at scale. After this, the ForwardEmail webhook should be flipped to the `https://` URL.
-- **Persistent process management.** Replace the current tmux/manual `bun server.ts` with a systemd unit so the server survives reboots and code reloads, and so `PIPEIN_INGEST_SECRET` is wired through systemd's environment file rather than typed in by hand. Especially important once email forwarding is live — a stopped server means dropped emails (ForwardEmail retries for days, but it's still latency).
+- **Persistent process management.** [done] `deploy/pipein.service` systemd user unit; survives reboots and crashes. The ingest secret still comes from `data/ingest-secret`, so no env file is needed. Code changes need a manual `systemctl --user restart pipein`; there's no auto-reload.
 
 ## Implementation status
 

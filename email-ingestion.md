@@ -137,7 +137,7 @@ Then send a real email from any account to `inbox@pipein.mrjon.es`
 and refresh `/inbox`. If it doesn't show up within ~30 seconds:
 
 - Check the sending account's outbox/sent folder — did it actually go?
-- Check pipein's server logs (the foreground `bun run` window) for
+- Check pipein's server logs (`journalctl --user -u pipein`) for
   any 401/400/503 from /ingest/email.
 - Re-verify the TXT record by `dig +short txt pipein.mrjon.es` — the
   rule should be present and exactly match what ForwardEmail expects.

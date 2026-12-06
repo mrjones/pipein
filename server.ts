@@ -6,6 +6,7 @@ import { authRouter } from "./src/routes/auth.tsx";
 import { inboxRouter } from "./src/routes/inbox.tsx";
 import { ingestRouter } from "./src/routes/ingest.tsx";
 import { listsRouter } from "./src/routes/lists.tsx";
+import { settingsRouter } from "./src/routes/settings.tsx";
 import { tasksRouter } from "./src/routes/tasks.tsx";
 import { redactSecrets } from "./src/util/redact.ts";
 
@@ -31,6 +32,7 @@ app.route("/", listsRouter);
 app.route("/", tasksRouter);
 app.route("/", inboxRouter);
 app.route("/", ingestRouter);
+app.route("/", settingsRouter);
 
 // Public, so it says nothing about the data.
 app.get("/health", (c) => c.json({ ok: true }));

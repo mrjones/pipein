@@ -36,3 +36,10 @@ CREATE TABLE IF NOT EXISTS tasks (
 CREATE INDEX IF NOT EXISTS idx_tasks_list   ON tasks(list_id, position);
 CREATE INDEX IF NOT EXISTS idx_tasks_done   ON tasks(list_id, done, done_at);
 CREATE INDEX IF NOT EXISTS idx_inbox_status ON inbox_items(status, created_at);
+
+-- Who may send email into the inbox (see "Email ingest verification" in
+-- PLAN.md). Edited on /settings. Addresses are stored lowercased.
+CREATE TABLE IF NOT EXISTS allowed_senders (
+  email       TEXT PRIMARY KEY,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);

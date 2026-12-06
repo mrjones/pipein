@@ -22,6 +22,11 @@ export interface EmailPayload {
   headerLines?: EmailHeaderLine[];
   messageId?: string;
   date?: string;
+  // Added by ForwardEmail alongside the mailparser fields. Only what the
+  // ingest checks read is typed here; see src/ingest/verify.ts.
+  recipients?: string[];
+  session?: { recipient?: string };
+  dmarc?: { status?: { result?: string; header?: { from?: string } } };
   // ...other mailparser fields ignored
 }
 

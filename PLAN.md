@@ -272,13 +272,31 @@ Goal: publish the repo on GitHub publicly. Before that, the running app must not
    - The request logger redacts `secret=` query values (it was writing the real secret into the log).
    - Constant-time secret comparison.
    - `data/server.log` deleted; logs now go to the journal (redacted). Apache's pipein vhost logs paths without query strings. ForwardEmail TXT rule now points at `https://pipein.mrjon.es/ingest/email`.
-   - **Open issue [needs decision]:** on ForwardEmail's free plan the webhook URL, secret included, lives in a public DNS TXT record (`dig txt pipein.mrjon.es`). So the secret is effectively public: anyone can POST items into the inbox (they can't read anything). Rotating doesn't help while the new one goes back into DNS. Options:
-     - (a) ForwardEmail paid plan: configure the webhook in their dashboard instead of DNS, and verify their `X-Webhook-Signature` header (per-domain key).
-     - (b) Stay free: also require the connecting IP (Apache's `X-Forwarded-For`, last hop) to reverse-resolve, forward-confirmed, to `mx1`/`mx2.forwardemail.net`, which their docs recommend for free-plan verification.
-     - (c) Accept it: worst case is junk in the inbox, which you discard.
-4. **Publish** [in progress]
+   - Public-secret problem resolved by "Email ingest verification" below.
+4. **Publish** [done 2026-12-07 — https://github.com/mrjones/pipein]
    - [done] Old host:port dropped from docs; README + MIT license (license choice to confirm).
-   - [TBD] User creates an empty public GitHub repo; push.
+   - [done] Pushed to the public repo.
+
+## Email ingest verification [done 2026-12-07 — awaiting a real ForwardEmail delivery to confirm]
+
+Problem: on ForwardEmail's free plan the webhook URL (secret included) is in a public DNS TXT record, and `inbox@pipein.mrjon.es` is in this public repo. So anyone can (1) POST to the webhook directly, (2) point their own ForwardEmail domain at our webhook, or (3) just email the inbox address. The secret stays as one extra check, but no longer carries the weight. Two layers replace it:
+
+### Layer A — the request really came from ForwardEmail
+- **Source IP:** the last entry of `X-Forwarded-For` (appended by Apache; pipein only listens on loopback, so it's always behind Apache). Falls back to the socket address when there's no header (local dev).
+- **Forward-confirmed reverse DNS:** the IP's PTR must be `mx1.forwardemail.net` or `mx2.forwardemail.net`, *and* that name's A/AAAA records must include the IP (anyone can set their own PTR to claim to be `mx1`; only ForwardEmail controls the forward record). Positive results cached for an hour.
+- **Recipient:** every address in the payload's `recipients` (and `session.recipient`) must be on our domain, the hostname of `PIPEIN_PUBLIC_URL` (`pipein.mrjon.es`). ForwardEmail fills these from the SMTP envelope, so a stranger pointing *their* domain at our webhook fails here.
+- Failure → `403`. DNS lookup error → `503` so ForwardEmail retries rather than dropping mail.
+
+### Layer B — the email really came from an allowed sender
+- The From address (`from.value[0].address`) must be on the **allowed senders** list, *and* `dmarc.status.result` must be `"pass"` with `dmarc.status.header.from` equal to that address's domain. DMARC pass means SPF or DKIM passed *aligned* with the From domain, so a forged From fails. (Gmail DKIM-signs, so mail sent or forwarded from Gmail passes.)
+- Not allowed → `200` with no inbox item (so ForwardEmail doesn't retry junk for days), logged as dropped with the sender and reason.
+- Empty list → all email is dropped (fail closed).
+
+### Allowed senders setting
+- Stored in the DB (`allowed_senders` table: `email` primary key, lowercased; `created_at`), not in the repo.
+- **`/settings` page**, linked from the sidenav: lists the addresses with a remove button, plus an add form. Basic `x@y.z` validation, dedupes. Warns when the list is empty. Plain form POSTs with redirect back.
+- The login allowlist stays in `data/allowed-emails` (deliberately not editable from the UI: a stolen session shouldn't be able to grant itself more access).
+- Later, maybe: a "recently dropped" list on the settings page, so adding a new sender is one click.
 
 ## Backlog (operational)
 
@@ -293,10 +311,11 @@ Goal: publish the repo on GitHub publicly. Before that, the running app must not
 | Tech stack & architecture | [done] | Bun + Hono + SQLite + HTMX, deployed behind Apache at `pipein.mrjon.es`. |
 | Data model (concrete) | [done] | SQL schema above. `position` lives on `tasks` as `REAL`. |
 | Project bootstrap | [done] | `package.json`, `tsconfig.json`, `.gitignore`, schema migration, minimal Hono server on port 16916. |
-| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 188 tests, all green. |
+| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 209 tests, all green. |
 | Email-forward ingest, Phase A | [done] | `POST /ingest/email`, shared-secret auth (header or query), mailparser-shaped JSON, subject on first line of `raw_content`. |
 | Email-forward ingest, Phase B | [TBD] | DNS at Gandi + ForwardEmail.net webhook config + production env var. |
-| HTTPS + Google login | [in progress] | See "Going public". |
+| HTTPS + Google login | [done] | See "Going public". |
+| Email ingest verification | [done] | ForwardEmail source check + allowed senders (`/settings`). |
 | MVP build | [in progress] | See checklist below. |
 
 ## Open questions

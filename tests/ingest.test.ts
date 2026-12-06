@@ -1,17 +1,47 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { app } from "../server.ts";
 import { listInboxItems } from "../src/db/inbox.ts";
-import { get, resetDb } from "./helpers.ts";
+import { addAllowedSender } from "../src/db/senders.ts";
+import {
+  FE_IP,
+  FLAKY_IP,
+  SPOOF_IP,
+  STRANGER_IP,
+  get,
+  resetDb,
+} from "./helpers.ts";
 
 const SECRET = "test-ingest-secret"; // matches tests/setup.ts
 
 beforeEach(() => {
   resetDb();
+  addAllowedSender("alice@example.com");
+  addAllowedSender("x@y.com");
 });
+
+// What ForwardEmail adds around the mailparser fields: the envelope
+// recipient and a DMARC pass for the From domain. Tests can override.
+function asForwardEmail(body: unknown): unknown {
+  if (typeof body !== "object" || body === null) return body;
+  const b = body as { from?: { value?: { address?: string }[] } };
+  const sender = b.from?.value?.[0]?.address ?? "";
+  return {
+    recipients: ["inbox@pipein.test"],
+    session: { recipient: "inbox@pipein.test" },
+    dmarc: {
+      status: { result: "pass", header: { from: sender.split("@")[1] } },
+    },
+    ...b,
+  };
+}
 
 function postEmail(
   body: unknown,
-  init: { secretIn?: "header" | "query" | "none"; secret?: string } = {},
+  init: {
+    secretIn?: "header" | "query" | "none";
+    secret?: string;
+    ip?: string;
+  } = {},
 ): Promise<Response> {
   const where = init.secretIn ?? "header";
   const secret = init.secret ?? SECRET;
@@ -21,12 +51,13 @@ function postEmail(
       : "/ingest/email";
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
+    "X-Forwarded-For": init.ip ?? FE_IP,
   };
   if (where === "header") headers["X-Pipein-Secret"] = secret;
   return app.request(path, {
     method: "POST",
     headers,
-    body: JSON.stringify(body),
+    body: JSON.stringify(asForwardEmail(body)),
   });
 }
 
@@ -151,7 +182,7 @@ describe("happy path", () => {
 
   test("uses (no subject) placeholder when subject header missing", async () => {
     await postEmail({
-      from: { text: "x@y.com" },
+      from: { value: [{ address: "x@y.com" }], text: "x@y.com" },
       text: "no-subject body",
     });
     const item = listInboxItems("unprocessed")[0]!;
@@ -160,7 +191,7 @@ describe("happy path", () => {
 
   test("falls back to stripped html when text is missing", async () => {
     await postEmail({
-      from: { text: "x@y.com" },
+      from: { value: [{ address: "x@y.com" }], text: "x@y.com" },
       headerLines: [{ key: "subject", line: "Subject: HTML only" }],
       html: "<p>only html <b>here</b></p>",
     });
@@ -185,6 +216,7 @@ describe("validation", () => {
       headers: {
         "Content-Type": "application/json",
         "X-Pipein-Secret": SECRET,
+        "X-Forwarded-For": FE_IP,
       },
       body: "not-json",
     });
@@ -209,5 +241,118 @@ describe("validation", () => {
     expect(res.status).toBe(200);
     const item = listInboxItems("unprocessed")[0]!;
     expect(item.raw_content).toContain("alice@example.com");
+  });
+});
+
+describe("source check (Layer A)", () => {
+  test("accepts mail from a forward-confirmed ForwardEmail MX", async () => {
+    const res = await postEmail(samplePayload, { ip: FE_IP });
+    expect(res.status).toBe(200);
+    expect(listInboxItems("unprocessed")).toHaveLength(1);
+  });
+
+  test("rejects an IP with no reverse DNS", async () => {
+    const res = await postEmail(samplePayload, { ip: STRANGER_IP });
+    expect(res.status).toBe(403);
+    expect(listInboxItems("unprocessed")).toHaveLength(0);
+  });
+
+  test("rejects an IP whose PTR claims to be ForwardEmail but doesn't resolve back", async () => {
+    const res = await postEmail(samplePayload, { ip: SPOOF_IP });
+    expect(res.status).toBe(403);
+    expect(listInboxItems("unprocessed")).toHaveLength(0);
+  });
+
+  test("only trusts the last X-Forwarded-For hop (the one Apache added)", async () => {
+    // A client can prepend whatever it likes; Apache appends the real peer.
+    const res = await postEmail(samplePayload, {
+      ip: `${FE_IP}, ${STRANGER_IP}`,
+    });
+    expect(res.status).toBe(403);
+  });
+
+  test("a DNS failure returns 503 so ForwardEmail retries", async () => {
+    const res = await postEmail(samplePayload, { ip: FLAKY_IP });
+    expect(res.status).toBe(503);
+    expect(listInboxItems("unprocessed")).toHaveLength(0);
+  });
+
+  test("rejects mail addressed to someone else's domain", async () => {
+    const res = await postEmail({
+      ...samplePayload,
+      recipients: ["alias@attacker.example"],
+      session: { recipient: "alias@attacker.example" },
+    });
+    expect(res.status).toBe(403);
+    expect(listInboxItems("unprocessed")).toHaveLength(0);
+  });
+
+  test("rejects when any grouped recipient is off-domain", async () => {
+    const res = await postEmail({
+      ...samplePayload,
+      recipients: ["inbox@pipein.test", "alias@attacker.example"],
+    });
+    expect(res.status).toBe(403);
+  });
+
+  test("rejects a payload with no recipient information", async () => {
+    const res = await postEmail({
+      ...samplePayload,
+      recipients: [],
+      session: {},
+    });
+    expect(res.status).toBe(403);
+  });
+});
+
+describe("sender check (Layer B)", () => {
+  test("drops mail from a sender not on the list, with a 200", async () => {
+    const res = await postEmail({
+      ...samplePayload,
+      from: { value: [{ address: "spammer@example.org" }] },
+      dmarc: { status: { result: "pass", header: { from: "example.org" } } },
+    });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { dropped?: boolean }).dropped).toBe(true);
+    expect(listInboxItems("unprocessed")).toHaveLength(0);
+  });
+
+  test("drops an allowed address when DMARC didn't pass (forged From)", async () => {
+    for (const result of ["fail", "none", "temperror"]) {
+      const res = await postEmail({
+        ...samplePayload,
+        dmarc: { status: { result, header: { from: "example.com" } } },
+      });
+      expect(res.status).toBe(200);
+    }
+    const missing = await postEmail({ ...samplePayload, dmarc: undefined });
+    expect(missing.status).toBe(200);
+    expect(listInboxItems("unprocessed")).toHaveLength(0);
+  });
+
+  test("drops when DMARC passed for a different domain than the From", async () => {
+    const res = await postEmail({
+      ...samplePayload,
+      dmarc: { status: { result: "pass", header: { from: "attacker.example" } } },
+    });
+    expect(res.status).toBe(200);
+    expect(listInboxItems("unprocessed")).toHaveLength(0);
+  });
+
+  test("sender matching is case-insensitive", async () => {
+    const res = await postEmail({
+      ...samplePayload,
+      from: { value: [{ address: "Alice@Example.COM" }] },
+      dmarc: { status: { result: "pass", header: { from: "example.com" } } },
+    });
+    expect(res.status).toBe(200);
+    expect(listInboxItems("unprocessed")).toHaveLength(1);
+  });
+
+  test("with no allowed senders, everything is dropped", async () => {
+    resetDb();
+    const res = await postEmail(samplePayload);
+    expect(res.status).toBe(200);
+    expect(listInboxItems("unprocessed")).toHaveLength(0);
   });
 });

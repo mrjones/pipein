@@ -73,6 +73,12 @@ const SideNav: FC<{ activePath: string }> = ({ activePath }) => {
       >
         manage lists
       </a>
+      <a
+        href="/settings"
+        class={activePath === "/settings" ? "nav-item subtle active" : "nav-item subtle"}
+      >
+        settings
+      </a>
       <form method="post" action="/logout" class="logout">
         <button type="submit" class="nav-item subtle">log out</button>
       </form>

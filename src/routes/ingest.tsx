@@ -1,7 +1,15 @@
 import { timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Hono } from "hono";
+import { getConnInfo } from "hono/bun";
 import { createInboxItem } from "../db/inbox.ts";
+import {
+  checkForwardEmailSource,
+  checkSender,
+  inboxDomain,
+  recipientsOk,
+  sourceIp,
+} from "../ingest/verify.ts";
 import { type EmailPayload, formatEmailRaw } from "../util/parseEmail.ts";
 
 export const ingestRouter = new Hono();
@@ -73,6 +81,42 @@ ingestRouter.post("/ingest/email", async (c) => {
   const hasFrom =
     !!payload.from?.text?.trim() || !!payload.from?.value?.[0]?.address;
   if (!hasFrom) return c.text("missing from", 400);
+
+  // Layer A: the request came from ForwardEmail, for mail sent to us.
+  let socketAddress: string | undefined;
+  try {
+    socketAddress = getConnInfo(c).remote.address;
+  } catch {
+    socketAddress = undefined; // no socket (in-process requests)
+  }
+  const ip = sourceIp(c.req.header("x-forwarded-for"), socketAddress);
+  const source = ip ? await checkForwardEmailSource(ip) : "rejected";
+  if (source === "dns-error") {
+    // Transient: a non-200 makes ForwardEmail retry later.
+    console.log("[ingest/email] DNS error checking", ip);
+    return c.text("try again later", 503);
+  }
+  if (source === "rejected") {
+    console.log("[ingest/email] rejected: not from ForwardEmail:", ip);
+    return c.text("forbidden", 403);
+  }
+  if (!recipientsOk(payload, inboxDomain())) {
+    console.log("[ingest/email] rejected: recipient not on", inboxDomain());
+    return c.text("forbidden", 403);
+  }
+
+  // Layer B: the email came from an allowed sender. Answer 200 either way
+  // so ForwardEmail doesn't retry mail we've decided to drop.
+  const sender = checkSender(payload);
+  if (!sender.ok) {
+    console.log(
+      "[ingest/email] dropped:",
+      sender.sender ?? "(no address)",
+      "-",
+      sender.reason,
+    );
+    return c.json({ ok: true, dropped: true }, 200);
+  }
 
   const raw = formatEmailRaw(payload);
   if (raw.trim().length === 0) return c.text("empty payload", 400);

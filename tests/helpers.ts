@@ -1,12 +1,15 @@
 import { Hono } from "hono";
 import { db } from "../src/db/index.ts";
 import { startSession } from "../src/auth/session.ts";
+import { type Resolver, setResolverForTests } from "../src/ingest/verify.ts";
 import { app } from "../server.ts";
 
 export const OWNER = "owner@example.com"; // matches tests/setup.ts
 
 export function resetDb(): void {
-  db.exec("DELETE FROM tasks; DELETE FROM inbox_items; DELETE FROM lists;");
+  db.exec(
+    "DELETE FROM tasks; DELETE FROM inbox_items; DELETE FROM lists; DELETE FROM allowed_senders;",
+  );
   db.exec(
     "DELETE FROM sqlite_sequence WHERE name IN ('tasks','inbox_items','lists');",
   );
@@ -24,6 +27,25 @@ export async function sessionCookieFor(email: string): Promise<string> {
   const setCookie = res.headers.get("Set-Cookie") ?? "";
   return setCookie.split(";")[0]!;
 }
+
+// Fake DNS for the ForwardEmail source check. Tests never hit real DNS.
+export const FE_IP = "198.51.100.7"; // a genuine ForwardEmail MX
+export const SPOOF_IP = "203.0.113.9"; // PTR claims mx1, forward record disagrees
+export const STRANGER_IP = "192.0.2.1"; // no PTR at all
+export const FLAKY_IP = "192.0.2.99"; // DNS times out
+
+export const fakeResolver: Resolver = {
+  async reverse(ip) {
+    if (ip === FE_IP) return ["mx1.forwardemail.net"];
+    if (ip === SPOOF_IP) return ["mx1.forwardemail.net."];
+    if (ip === FLAKY_IP) throw Object.assign(new Error("timeout"), { code: "ETIMEOUT" });
+    throw Object.assign(new Error("no PTR"), { code: "ENOTFOUND" });
+  },
+  async addresses(host) {
+    return host === "mx1.forwardemail.net" ? [FE_IP] : [];
+  },
+};
+setResolverForTests(fakeResolver);
 
 const ownerCookie = await sessionCookieFor(OWNER);
 

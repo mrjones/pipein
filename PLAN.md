@@ -250,12 +250,12 @@ Connect a real inbound-email service so emails sent to e.g. `inbox@mrjon.es` arr
 Goal: publish the repo on GitHub publicly. Before that, the running app must not be readable by strangers: today it's plain HTTP on a public port with no login.
 
 ### Steps
-1. **HTTPS at `pipein.mrjon.es`** [TBD — needs sudo + DNS, user does it]
+1. **HTTPS at `pipein.mrjon.es`** [done 2026-12-06]
    - Gandi A record `pipein.mrjon.es → 104.237.145.159` (the subdomain already has ForwardEmail MX records).
    - Apache already fronts `fin.mrjon.es` the same way, with certbot certs. Add a `pipein.mrjon.es` vhost that proxies to `127.0.0.1:16916` (`deploy/apache-pipein.conf`, installed by `deploy/install-apache.sh`), then `certbot --apache -d pipein.mrjon.es`. (Supersedes the old "Caddy" idea: Apache is already on 80/443.)
    - pipein binds to `127.0.0.1` by default (`PIPEIN_HOST` overrides), so `:16916` is no longer publicly reachable.
    - ForwardEmail webhook → `https://pipein.mrjon.es/ingest/email`.
-2. **Google login** [code done on branch `google-login`, 188 tests green; not deployed — needs the OAuth client]
+2. **Google login** [done 2026-12-06 — deployed; OAuth client in GCP project `mrjones-pipein`]
    - Hand-rolled OAuth 2.0 authorization-code flow with PKCE + `state`; no new dependency. `GET /login` (page with a "sign in with Google" button) → `GET /auth/google` → Google → `GET /auth/google/callback`. The ID token comes straight from Google's token endpoint over TLS, so we check its claims (`aud`, `iss`, `exp`, `email_verified`) without verifying the signature, as Google's docs allow for that case.
    - **Allowlist:** only listed emails may log in. Default is just the owner. Lives outside the repo.
    - **Session:** HMAC-signed cookie (`HttpOnly`, `SameSite=Lax`, `Secure` when the public URL is https), 90 days, renewed on use (re-issued when older than a day). Rotating the session secret logs everyone out.
@@ -268,16 +268,16 @@ Goal: publish the repo on GitHub publicly. Before that, the running app must not
      - `PIPEIN_ALLOWED_EMAILS` (comma-separated), else `data/allowed-emails` (one per line).
      - `PIPEIN_SESSION_SECRET`, else `data/session-secret`, generated (mode 600) on first use if missing.
    - The Google Cloud OAuth client can't be created through an API; it's a Console step for the user (consent screen: External, scopes `openid email`; Web client; redirect URI above).
-3. **Ingest-secret hygiene** [done on branch]
+3. **Ingest-secret hygiene** [done, except the open issue below]
    - The request logger redacts `secret=` query values (it was writing the real secret into the log).
    - Constant-time secret comparison.
-   - After deploy: delete `data/server.log`. Apache's pipein vhost logs paths without query strings.
+   - `data/server.log` deleted; logs now go to the journal (redacted). Apache's pipein vhost logs paths without query strings. ForwardEmail TXT rule now points at `https://pipein.mrjon.es/ingest/email`.
    - **Open issue [needs decision]:** on ForwardEmail's free plan the webhook URL, secret included, lives in a public DNS TXT record (`dig txt pipein.mrjon.es`). So the secret is effectively public: anyone can POST items into the inbox (they can't read anything). Rotating doesn't help while the new one goes back into DNS. Options:
      - (a) ForwardEmail paid plan: configure the webhook in their dashboard instead of DNS, and verify their `X-Webhook-Signature` header (per-domain key).
      - (b) Stay free: also require the connecting IP (Apache's `X-Forwarded-For`, last hop) to reverse-resolve, forward-confirmed, to `mx1`/`mx2.forwardemail.net`, which their docs recommend for free-plan verification.
      - (c) Accept it: worst case is junk in the inbox, which you discard.
 4. **Publish** [in progress]
-   - [done on branch] Old host:port dropped from docs; README + MIT license (license choice to confirm).
+   - [done] Old host:port dropped from docs; README + MIT license (license choice to confirm).
    - [TBD] User creates an empty public GitHub repo; push.
 
 ## Backlog (operational)
@@ -293,7 +293,7 @@ Goal: publish the repo on GitHub publicly. Before that, the running app must not
 | Tech stack & architecture | [done] | Bun + Hono + SQLite + HTMX, deployed behind Apache at `pipein.mrjon.es`. |
 | Data model (concrete) | [done] | SQL schema above. `position` lives on `tasks` as `REAL`. |
 | Project bootstrap | [done] | `package.json`, `tsconfig.json`, `.gitignore`, schema migration, minimal Hono server on port 16916. |
-| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 188 tests, all green (on `google-login`). |
+| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 188 tests, all green. |
 | Email-forward ingest, Phase A | [done] | `POST /ingest/email`, shared-secret auth (header or query), mailparser-shaped JSON, subject on first line of `raw_content`. |
 | Email-forward ingest, Phase B | [TBD] | DNS at Gandi + ForwardEmail.net webhook config + production env var. |
 | HTTPS + Google login | [in progress] | See "Going public". |

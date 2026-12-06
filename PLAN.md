@@ -277,7 +277,7 @@ Goal: publish the repo on GitHub publicly. Before that, the running app must not
    - [done] Old host:port dropped from docs; README + MIT license (license choice to confirm).
    - [done] Pushed to the public repo.
 
-## Email ingest verification [done 2026-12-07 — awaiting a real ForwardEmail delivery to confirm]
+## Email ingest verification [done 2026-12-07 — confirmed with a real delivery from mx2]
 
 Problem: on ForwardEmail's free plan the webhook URL (secret included) is in a public DNS TXT record, and `inbox@pipein.mrjon.es` is in this public repo. So anyone can (1) POST to the webhook directly, (2) point their own ForwardEmail domain at our webhook, or (3) just email the inbox address. The secret stays as one extra check, but no longer carries the weight. Two layers replace it:
 

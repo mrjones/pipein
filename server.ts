@@ -1,17 +1,22 @@
 import { Hono } from "hono";
 import { serveStatic } from "hono/bun";
 import { logger } from "hono/logger";
-import { db } from "./src/db/index.ts";
+import { requireLogin } from "./src/auth/middleware.ts";
+import { authRouter } from "./src/routes/auth.tsx";
 import { inboxRouter } from "./src/routes/inbox.tsx";
 import { ingestRouter } from "./src/routes/ingest.tsx";
 import { listsRouter } from "./src/routes/lists.tsx";
 import { tasksRouter } from "./src/routes/tasks.tsx";
+import { redactSecrets } from "./src/util/redact.ts";
 
 const PORT = Number(process.env.PIPEIN_PORT ?? 16916);
+// Loopback by default: in production a reverse proxy terminates TLS in front.
+const HOSTNAME = process.env.PIPEIN_HOST ?? "127.0.0.1";
 
 export const app = new Hono();
 
-app.use(logger());
+app.use(logger((line, ...rest) => console.log(redactSecrets(line), ...rest)));
+app.use(requireLogin);
 
 app.use(
   "/static/*",
@@ -21,28 +26,21 @@ app.use(
   }),
 );
 
+app.route("/", authRouter);
 app.route("/", listsRouter);
 app.route("/", tasksRouter);
 app.route("/", inboxRouter);
 app.route("/", ingestRouter);
 
-app.get("/health", (c) => {
-  const counts = db
-    .query<
-      { lists: number; inbox: number; tasks: number },
-      []
-    >(
-      "SELECT (SELECT COUNT(*) FROM lists) AS lists, (SELECT COUNT(*) FROM inbox_items) AS inbox, (SELECT COUNT(*) FROM tasks) AS tasks",
-    )
-    .get();
-  return c.json(counts);
-});
+// Public, so it says nothing about the data.
+app.get("/health", (c) => c.json({ ok: true }));
 
 if (import.meta.main) {
-  console.log(`pipein listening on http://localhost:${PORT}`);
+  console.log(`pipein listening on http://${HOSTNAME}:${PORT}`);
 }
 
 export default {
   port: PORT,
+  hostname: HOSTNAME,
   fetch: app.fetch,
 };

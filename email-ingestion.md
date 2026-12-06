@@ -8,7 +8,7 @@ six months from now wondering how anything works, start at the top.
 
 Send (or forward) an email to **`inbox@pipein.mrjon.es`** and within
 seconds it appears as a new item in the pipein inbox at
-`http://linode.mrjon.es:16916/inbox`. Subject becomes the first line
+`https://pipein.mrjon.es/inbox`. Subject becomes the first line
 (so quick-accept gives a useful task title); sender and body follow.
 
 ## How it works
@@ -31,7 +31,7 @@ The rule says "POST as JSON to <our webhook URL>"
     │
     │  HTTPS/HTTP POST with mailparser-shape JSON
     ▼
-linode.mrjon.es:16916/ingest/email?secret=<x>
+pipein.mrjon.es/ingest/email?secret=<x>  (https)
     │
     │  src/routes/ingest.tsx
     │   - reads secret from env var or data/ingest-secret
@@ -95,7 +95,7 @@ Notes:
 Currently:
 
 ```
-http://linode.mrjon.es:16916/ingest/email?secret=<value-from-data/ingest-secret>
+https://pipein.mrjon.es/ingest/email?secret=<value-from-data/ingest-secret>
 ```
 
 Plain HTTP for now. TLS is on the backlog (see PLAN.md → Backlog →
@@ -191,7 +191,7 @@ Order of suspicion:
 1. **DNS:** `dig +short mx pipein.mrjon.es` should return both
    `mx1.forwardemail.net.` and `mx2.forwardemail.net.`.
    `dig +short txt pipein.mrjon.es` should include the rule.
-2. **Server reachability:** `curl http://linode.mrjon.es:16916/inbox`
+2. **Server reachability:** `curl https://pipein.mrjon.es/health`
    from another machine. If the server's down, ForwardEmail retries
    for days but the inbox sees nothing in the meantime.
 3. **Auth:** server logs returning `401` mean the secret in the TXT

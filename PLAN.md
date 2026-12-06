@@ -91,10 +91,10 @@ Client-server. One server, one SQLite file, one web frontend. No SPA, no separat
 ```
 
 ### Deployment
-- **Host:** this machine (`linode.mrjon.es`).
-- **Port:** **16916**, exposed publicly over plain HTTP for MVP.
+- **Host:** this machine, served at `https://pipein.mrjon.es` (once "Going public" step 1 lands).
+- **Port:** **16916** on `127.0.0.1` only; Apache terminates TLS and proxies to it.
 - **Process:** [done] systemd *user* unit `deploy/pipein.service` (linked into `~/.config/systemd/user/`, enabled, linger on). `Restart=always`, starts at boot. Restart after a code change: `systemctl --user restart pipein`. Logs: `journalctl --user -u pipein`.
-- **TLS:** not in MVP. Will be added (likely via Caddy as a reverse proxy) before the app is trusted with anything sensitive.
+- **TLS:** Apache + certbot, see "Going public".
 - **Auth:** not in MVP. Same caveat as TLS — the user has committed not to put anything sensitive in until both are in place.
 - **Backups:** deferred. SQLite file is one `cp` away whenever we want one.
 
@@ -190,7 +190,6 @@ Smallest version the author will actually use daily:
 - [done] Due dates surface as: (a) a badge on the row in list view, (b) a dedicated `/due` page (linked from the sidenav) that aggregates active tasks across all lists, sorted ascending by `due_date`, with overdue rows badged red. Tasks without a due date or done tasks are excluded.
 
 ### Explicitly out of MVP
-- Auth (single-user; will be addressed later — running behind something private is acceptable for now).
 - Email-forward capture, share-sheet capture, voice capture, fast-launch.
 - Push notifications for due tasks.
 - Recurring tasks, snooze, priority, tags, calendar integration, LLM-assisted curation.
@@ -225,7 +224,7 @@ Connect a real inbound-email service so emails sent to e.g. `inbox@mrjon.es` arr
 
 - **Provider pick:** **ForwardEmail.net** (free webhook plan, custom domain, signed JSON to webhook).
 - **DNS:** add 2 MX records at Gandi pointing to `mx1.forwardemail.net` / `mx2.forwardemail.net`. No DNS migration needed (Gandi keeps being authoritative).
-- **Webhook:** configure ForwardEmail to POST to `http://linode.mrjon.es:16916/ingest/email` with our `X-Pipein-Secret`. (Will move to HTTPS when TLS work happens.)
+- **Webhook:** ForwardEmail POSTs to `/ingest/email?secret=…`, configured by a TXT record on `pipein.mrjon.es` (see `email-ingestion.md`). Moves to the `https://pipein.mrjon.es` URL with "Going public".
 - **Verification:** signed-JSON HMAC validation if ForwardEmail provides it; otherwise rely on the shared-secret header.
 
 #### Provider research notes (so future-us doesn't re-do this work)
@@ -246,9 +245,44 @@ Connect a real inbound-email service so emails sent to e.g. `inbox@mrjon.es` arr
 - **Schema normalization:** if/when we want to query/sort/filter by sender or subject, promote `from`/`subject`/`received_at` to dedicated columns. Until then, the formatted `raw_content` blob is sufficient.
 - **Other capture paths** (share-sheet, voice, fast-launch) — separate slices, separate `source` values.
 
+## Going public: HTTPS + Google login [in progress]
+
+Goal: publish the repo on GitHub publicly. Before that, the running app must not be readable by strangers: today it's plain HTTP on a public port with no login.
+
+### Steps
+1. **HTTPS at `pipein.mrjon.es`** [TBD — needs sudo + DNS, user does it]
+   - Gandi A record `pipein.mrjon.es → 104.237.145.159` (the subdomain already has ForwardEmail MX records).
+   - Apache already fronts `fin.mrjon.es` the same way, with certbot certs. Add a `pipein.mrjon.es` vhost that proxies to `127.0.0.1:16916` (`deploy/apache-pipein.conf`, installed by `deploy/install-apache.sh`), then `certbot --apache -d pipein.mrjon.es`. (Supersedes the old "Caddy" idea: Apache is already on 80/443.)
+   - pipein binds to `127.0.0.1` by default (`PIPEIN_HOST` overrides), so `:16916` is no longer publicly reachable.
+   - ForwardEmail webhook → `https://pipein.mrjon.es/ingest/email`.
+2. **Google login** [code done on branch `google-login`, 188 tests green; not deployed — needs the OAuth client]
+   - Hand-rolled OAuth 2.0 authorization-code flow with PKCE + `state`; no new dependency. `GET /login` (page with a "sign in with Google" button) → `GET /auth/google` → Google → `GET /auth/google/callback`. The ID token comes straight from Google's token endpoint over TLS, so we check its claims (`aud`, `iss`, `exp`, `email_verified`) without verifying the signature, as Google's docs allow for that case.
+   - **Allowlist:** only listed emails may log in. Default is just the owner. Lives outside the repo.
+   - **Session:** HMAC-signed cookie (`HttpOnly`, `SameSite=Lax`, `Secure` when the public URL is https), 90 days, renewed on use (re-issued when older than a day). Rotating the session secret logs everyone out.
+   - **Public routes:** `/login`, `/auth/*`, `/static/*`, `/health` (now just `{ok:true}`, no counts), `/ingest/email` (keeps its own secret). Everything else needs a session: page GETs redirect to `/login?next=…`, HTMX requests get `401` + `HX-Redirect`, other requests get `401`.
+   - **Fails closed:** if OAuth isn't configured, protected routes return `503`.
+   - **Logout:** `POST /logout`, linked from the sidenav.
+   - **Config** (env var first, else a file in `data/`, which is gitignored):
+     - `PIPEIN_PUBLIC_URL` — e.g. `https://pipein.mrjon.es`; the OAuth redirect URI is `${PIPEIN_PUBLIC_URL}/auth/google/callback`. Set in the systemd unit.
+     - `PIPEIN_GOOGLE_CLIENT_ID` / `PIPEIN_GOOGLE_CLIENT_SECRET`, else `data/google-oauth.json` (`{"client_id": …, "client_secret": …}`).
+     - `PIPEIN_ALLOWED_EMAILS` (comma-separated), else `data/allowed-emails` (one per line).
+     - `PIPEIN_SESSION_SECRET`, else `data/session-secret`, generated (mode 600) on first use if missing.
+   - The Google Cloud OAuth client can't be created through an API; it's a Console step for the user (consent screen: External, scopes `openid email`; Web client; redirect URI above).
+3. **Ingest-secret hygiene** [done on branch]
+   - The request logger redacts `secret=` query values (it was writing the real secret into the log).
+   - Constant-time secret comparison.
+   - After deploy: delete `data/server.log`. Apache's pipein vhost logs paths without query strings.
+   - **Open issue [needs decision]:** on ForwardEmail's free plan the webhook URL, secret included, lives in a public DNS TXT record (`dig txt pipein.mrjon.es`). So the secret is effectively public: anyone can POST items into the inbox (they can't read anything). Rotating doesn't help while the new one goes back into DNS. Options:
+     - (a) ForwardEmail paid plan: configure the webhook in their dashboard instead of DNS, and verify their `X-Webhook-Signature` header (per-domain key).
+     - (b) Stay free: also require the connecting IP (Apache's `X-Forwarded-For`, last hop) to reverse-resolve, forward-confirmed, to `mx1`/`mx2.forwardemail.net`, which their docs recommend for free-plan verification.
+     - (c) Accept it: worst case is junk in the inbox, which you discard.
+4. **Publish** [in progress]
+   - [done on branch] Old host:port dropped from docs; README + MIT license (license choice to confirm).
+   - [TBD] User creates an empty public GitHub repo; push.
+
 ## Backlog (operational)
 
-- **TLS.** Add a Caddy reverse proxy in front, auto-provisioning Let's Encrypt. Should land *before* anything sensitive flows through the app at scale. After this, the ForwardEmail webhook should be flipped to the `https://` URL.
+- **TLS.** See "Going public" above.
 - **Persistent process management.** [done] `deploy/pipein.service` systemd user unit; survives reboots and crashes. The ingest secret still comes from `data/ingest-secret`, so no env file is needed. Code changes need a manual `systemctl --user restart pipein`; there's no auto-reload.
 
 ## Implementation status
@@ -256,16 +290,17 @@ Connect a real inbound-email service so emails sent to e.g. `inbox@mrjon.es` arr
 | Area | Status | Notes |
 | ---- | ------ | ----- |
 | Product definition | [done] | This document. |
-| Tech stack & architecture | [done] | Bun + Hono + SQLite + HTMX, deployed on `linode.mrjon.es:16916`. |
+| Tech stack & architecture | [done] | Bun + Hono + SQLite + HTMX, deployed behind Apache at `pipein.mrjon.es`. |
 | Data model (concrete) | [done] | SQL schema above. `position` lives on `tasks` as `REAL`. |
 | Project bootstrap | [done] | `package.json`, `tsconfig.json`, `.gitignore`, schema migration, minimal Hono server on port 16916. |
-| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 154 tests, all green. |
+| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 188 tests, all green (on `google-login`). |
 | Email-forward ingest, Phase A | [done] | `POST /ingest/email`, shared-secret auth (header or query), mailparser-shaped JSON, subject on first line of `raw_content`. |
 | Email-forward ingest, Phase B | [TBD] | DNS at Gandi + ForwardEmail.net webhook config + production env var. |
+| HTTPS + Google login | [in progress] | See "Going public". |
 | MVP build | [in progress] | See checklist below. |
 
 ## Open questions
 
 - **Due-date UX:** beyond showing it on the task, do we want an aggregated "upcoming" view in MVP, or defer that?
 - **Done-task visibility default:** show or hide by default?
-- **Auth + TLS:** deferred. Both must land before the app is trusted with anything sensitive. (Likely path: Caddy reverse proxy for TLS; auth scheme TBD.)
+- **Auth + TLS:** see "Going public".

@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Hono } from "hono";
 import { createInboxItem } from "../db/inbox.ts";
@@ -20,6 +21,14 @@ function resolveSecret(): string | null {
   }
 }
 
+// Constant-time comparison so response timing doesn't leak how much of a
+// guessed secret was right.
+function sameSecret(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 function authorized(c: Parameters<Parameters<typeof ingestRouter.post>[1]>[0]):
   | { ok: true }
   | { ok: false; status: 401 | 503; message: string } {
@@ -29,7 +38,7 @@ function authorized(c: Parameters<Parameters<typeof ingestRouter.post>[1]>[0]):
   }
   const provided =
     c.req.header("X-Pipein-Secret") ?? c.req.query("secret") ?? "";
-  if (provided !== expected) {
+  if (!sameSecret(provided, expected)) {
     return { ok: false, status: 401, message: "unauthorized" };
   }
   return { ok: true };

@@ -6,7 +6,7 @@
 # Logs:     journalctl --user -u pipein -f
 
 [Unit]
-Description=pipein — inbox/task web app on :16916
+Description=pipein — inbox/task web app (127.0.0.1:16916, behind Apache)
 After=network-online.target
 StartLimitIntervalSec=300
 StartLimitBurst=5
@@ -16,6 +16,9 @@ Type=exec
 # server.ts resolves ./public and data/ relative to the repo root.
 WorkingDirectory=%h/src/pipein
 ExecStart=%h/.bun/bin/bun run server.ts
+# Listens on 127.0.0.1 (the default); Apache terminates TLS in front.
+# Used for the Google login redirect URI and the cookie's Secure flag.
+Environment=PIPEIN_PUBLIC_URL=https://pipein.mrjon.es
 Restart=always
 RestartSec=5s
 NoNewPrivileges=true

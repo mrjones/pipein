@@ -1,8 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { app } from "../server.ts";
 import { allLists, createList } from "../src/db/lists.ts";
 import { getTask, tasksForList } from "../src/db/tasks.ts";
-import { get, postForm, resetDb } from "./helpers.ts";
+import { get, postForm, resetDb, request } from "./helpers.ts";
 
 let listId: number;
 
@@ -121,7 +120,7 @@ describe("POST /tasks/:id/delete", () => {
   test("returns the tasks fragment when HX-Request is set", async () => {
     await postForm(`/lists/${listId}/tasks`, { title: "doomed" });
     const id = tasksForList(listId)[0]!.id;
-    const res = await app.request(`/tasks/${id}/delete`, {
+    const res = await request(`/tasks/${id}/delete`, {
       method: "POST",
       headers: { "HX-Request": "true" },
     });
@@ -160,7 +159,7 @@ describe("POST /tasks/order", () => {
       "C",
     ]);
 
-    const res = await app.request("/tasks/order", {
+    const res = await request("/tasks/order", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: `id=${ids[2]}&id=${ids[0]}&id=${ids[1]}`,
@@ -177,7 +176,7 @@ describe("POST /tasks/order", () => {
     await postForm(`/lists/${listId}/tasks`, { title: "first" });
     await postForm(`/lists/${listId}/tasks`, { title: "second" });
     const ids = tasksForList(listId).map((t) => t.id);
-    await app.request("/tasks/order", {
+    await request("/tasks/order", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: `id=${ids[1]}&id=${ids[0]}`,
@@ -190,7 +189,7 @@ describe("POST /tasks/order", () => {
   });
 
   test("rejects empty id list", async () => {
-    const res = await app.request("/tasks/order", {
+    const res = await request("/tasks/order", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: "",
@@ -214,7 +213,7 @@ describe("task row markup", () => {
     await postForm(`/lists/${listId}/tasks`, { title: "a" });
     await postForm(`/lists/${listId}/tasks`, { title: "b" });
     const id = tasksForList(listId)[0]!.id;
-    const res = await app.request(`/tasks/${id}/toggle`, {
+    const res = await request(`/tasks/${id}/toggle`, {
       method: "POST",
       headers: { "HX-Request": "true" },
     });
@@ -370,7 +369,7 @@ describe("GET /due", () => {
       due_date: "2026-09-01",
     });
     // mark done
-    await app.request(`/tasks/${id}/toggle`, {
+    await request(`/tasks/${id}/toggle`, {
       method: "POST",
       headers: { "HX-Request": "true" },
     });
@@ -450,7 +449,7 @@ describe("GET /due", () => {
       description: "",
       due_date: "2026-09-01",
     });
-    const res = await app.request(`/tasks/${id}/toggle`, {
+    const res = await request(`/tasks/${id}/toggle`, {
       method: "POST",
       headers: { Referer: "http://localhost/due" },
     });

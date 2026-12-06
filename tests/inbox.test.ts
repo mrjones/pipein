@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { app } from "../server.ts";
 import {
   getInboxItem,
   listInboxItems,
@@ -10,7 +9,7 @@ import {
   tasksForList,
   tasksFromInboxItem,
 } from "../src/db/tasks.ts";
-import { get, postForm, resetDb } from "./helpers.ts";
+import { get, postForm, resetDb, request } from "./helpers.ts";
 
 beforeEach(() => {
   resetDb();
@@ -138,7 +137,7 @@ describe("layout chrome", () => {
   });
 
   test("capture redirects back to the page that submitted", async () => {
-    const res = await app.request("/inbox", {
+    const res = await request("/inbox", {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -151,7 +150,7 @@ describe("layout chrome", () => {
   });
 
   test("capture redirects to /inbox when no Referer", async () => {
-    const res = await app.request("/inbox", {
+    const res = await request("/inbox", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: "raw_content=hello",
@@ -443,7 +442,7 @@ describe("POST /inbox/:id/accept", () => {
     const listId = createList("L").id;
     await postForm("/inbox", { raw_content: "x" });
     const inboxId = listInboxItems("unprocessed")[0]!.id;
-    const res = await app.request(`/inbox/${inboxId}/accept`, {
+    const res = await request(`/inbox/${inboxId}/accept`, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",

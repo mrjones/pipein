@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { app } from "../server.ts";
 import { listInboxItems } from "../src/db/inbox.ts";
-import { resetDb } from "./helpers.ts";
+import { get, resetDb } from "./helpers.ts";
 
 const SECRET = "test-ingest-secret"; // matches tests/setup.ts
 
@@ -172,7 +172,7 @@ describe("happy path", () => {
 
   test("inbox listing shows the new email item", async () => {
     await postEmail(samplePayload);
-    const res = await app.request("/inbox");
+    const res = await get("/inbox");
     const html = await res.text();
     expect(html).toContain("Plan birthday party");
   });

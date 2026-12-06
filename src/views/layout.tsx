@@ -73,6 +73,9 @@ const SideNav: FC<{ activePath: string }> = ({ activePath }) => {
       >
         manage lists
       </a>
+      <form method="post" action="/logout" class="logout">
+        <button type="submit" class="nav-item subtle">log out</button>
+      </form>
     </aside>
   );
 };

@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { app } from "../server.ts";
 import { allLists } from "../src/db/lists.ts";
-import { get, getText, postForm, resetDb } from "./helpers.ts";
+import { get, getText, postForm, resetDb, request } from "./helpers.ts";
 
 beforeEach(() => {
   resetDb();
@@ -158,7 +157,7 @@ describe("POST /lists/order", () => {
 
     const res = await postForm("/lists/order", {});
     // helper above doesn't support repeated keys; do it manually:
-    const reordered = await app.request("/lists/order", {
+    const reordered = await request("/lists/order", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: `id=${ids[2]}&id=${ids[0]}&id=${ids[1]}`,
@@ -173,7 +172,7 @@ describe("POST /lists/order", () => {
     await postForm("/lists", { name: "First" });
     await postForm("/lists", { name: "Second" });
     const ids = allLists().map((l) => l.id);
-    await app.request("/lists/order", {
+    await request("/lists/order", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: `id=${ids[1]}&id=${ids[0]}`,
@@ -189,7 +188,7 @@ describe("POST /lists/order", () => {
   });
 
   test("rejects empty id list", async () => {
-    const res = await app.request("/lists/order", {
+    const res = await request("/lists/order", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: "",

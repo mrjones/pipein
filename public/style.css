@@ -785,3 +785,34 @@ ul.tasks li.task .snooze-until {
   font-style: italic;
   font-variant-numeric: tabular-nums;
 }
+
+aside.sidenav form.logout { margin: 0; }
+aside.sidenav form.logout button {
+  border: none;
+  background: transparent;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+main.login {
+  max-width: 20rem;
+  margin: 20vh auto 0;
+  padding: 0 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  align-items: center;
+}
+main.login .brand { font-weight: 600; font-size: 1.4rem; margin: 0; }
+main.login .login-error { color: var(--danger); margin: 0; text-align: center; }
+main.login a.login-button {
+  padding: 0.6rem 1.2rem;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  text-decoration: none;
+  color: inherit;
+  background: white;
+}
+main.login a.login-button:hover { background: #f0f0eb; }

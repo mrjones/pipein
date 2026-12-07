@@ -383,6 +383,7 @@ Existing lists and inbox items all become the author's private ones. [done — s
 - **No double delivery handling:** if ForwardEmail sends one webhook per alias for a message to both `inbox@` and `family@`, each webhook is routed on its own recipients; no de-duplication (out of scope).
 - **Before deploying:** copy `data/pipein.db` aside as usual. On first start the migration gives every existing allowed sender to the author (first address in `data/allowed-emails`). Then: each other person adds the addresses they send from on `/settings` (their login address is *not* added for them, because their user row already exists; if one of their addresses was on the old shared list, it now belongs to the author, who removes it first); and add the `family` TXT record at Gandi (see `email-ingestion.md`).
 - **Tests:** a "which inbox" block and `inboxUserId` unit tests in `tests/ingest.test.ts` (asserting through `/inbox` and `/family` as each user), per-user senders in `tests/settings.test.ts`, and the `migrateSenderUsers` block in `tests/migration.test.ts`. `tests/helpers.ts` has `addSenderFor(user, address)`.
+- **Confirmed end to end (2026-12-07):** with the `family` TXT record added at Gandi, a real email to `inbox@` landed in the author's private inbox and one to `family@` landed in the family inbox. Still not seen with real mail: one message addressed to both aliases, and mail from a second person.
 
 ### Views
 

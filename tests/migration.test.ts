@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { migrateMineVsFamily } from "../src/db/migrations.ts";
+import { migrateMineVsFamily, migrateTaskOwners } from "../src/db/migrations.ts";
 import { db as appDb } from "../src/db/index.ts";
 import { OWNER, PARTNER } from "./helpers.ts";
 
@@ -205,5 +205,85 @@ describe("migrateMineVsFamily", () => {
     expect(() =>
       db.exec("INSERT INTO lists (name, user_id) VALUES ('x', 999)"),
     ).toThrow();
+  });
+});
+
+// The schema as it was just before family mode slice 3: tasks with no
+// owner_id. This is what the production database looks like when
+// migrateTaskOwners first runs.
+function preOwnersDb(): Database {
+  const db = legacyDb();
+  migrateMineVsFamily(db, OWNER);
+  db.exec(`
+    INSERT INTO users (email, name) VALUES ('${PARTNER}', 'partner');
+    INSERT INTO lists (name, position, user_id) VALUES ('Groceries', 3, NULL);
+    INSERT INTO tasks (list_id, title, position, done, done_at)
+      VALUES (3, 'eggs', 1, 1, datetime('now'));
+  `);
+  return db;
+}
+
+// Every task, read with a fresh statement: db.query caches statements, and
+// a cached SELECT * keeps the column list it had before the ALTER.
+function tasksNow(db: Database): Record<string, unknown>[] {
+  return db.prepare("SELECT * FROM tasks ORDER BY id").all() as Record<
+    string,
+    unknown
+  >[];
+}
+
+function hasOwnerId(db: Database): boolean {
+  return (
+    db
+      .query("SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'owner_id'")
+      .get() !== null
+  );
+}
+
+describe("migrateTaskOwners", () => {
+  test("adds an empty owner_id to every task and changes nothing else", () => {
+    const db = preOwnersDb();
+    expect(hasOwnerId(db)).toBe(false);
+    const before = snapshot(db);
+    migrateTaskOwners(db);
+    expect(hasOwnerId(db)).toBe(true);
+    const after = snapshot(db);
+    const tasks = tasksNow(db);
+    expect(tasks.map((t) => t.owner_id)).toEqual([null, null, null]);
+    expect(tasks.map(({ owner_id: _, ...rest }) => rest)).toEqual(
+      before.tasks as Record<string, unknown>[],
+    );
+    expect(after.users).toEqual(before.users);
+    expect(after.lists).toEqual(before.lists);
+    expect(after.inbox).toEqual(before.inbox);
+  });
+
+  test("running it a second time changes nothing", () => {
+    const db = preOwnersDb();
+    migrateTaskOwners(db);
+    db.exec("UPDATE tasks SET owner_id = 1 WHERE id = 3");
+    const once = tasksNow(db);
+    migrateTaskOwners(db);
+    expect(tasksNow(db)).toEqual(once);
+    expect(once[2]!.owner_id).toBe(1);
+  });
+
+  test("the added column refuses a user that doesn't exist", () => {
+    const db = preOwnersDb();
+    migrateTaskOwners(db);
+    expect(() =>
+      db.exec("UPDATE tasks SET owner_id = 999 WHERE id = 3"),
+    ).toThrow();
+    db.exec("UPDATE tasks SET owner_id = 2 WHERE id = 3");
+  });
+
+  test("the app's own database has the column, with a foreign key to users", () => {
+    expect(hasOwnerId(appDb)).toBe(true);
+    const fk = appDb
+      .query<{ table: string; from: string }, []>(
+        "SELECT \"table\", \"from\" FROM pragma_foreign_key_list('tasks')",
+      )
+      .all();
+    expect(fk).toContainEqual({ table: "users", from: "owner_id" });
   });
 });

@@ -68,3 +68,11 @@ export function migrateMineVsFamily(
   });
   run();
 }
+
+// Family mode, slice 3: tasks get a nullable owner_id (empty means nobody).
+// No backfill: every task before it is on a private list, where the owner
+// stays empty, or on a family list made since, where it starts unowned.
+export function migrateTaskOwners(db: Database): void {
+  if (hasColumn(db, "tasks", "owner_id")) return;
+  db.exec("ALTER TABLE tasks ADD COLUMN owner_id INTEGER REFERENCES users(id)");
+}

@@ -1,4 +1,5 @@
 import { db } from "./index.ts";
+import { clearPrivateOwners } from "./tasks.ts";
 
 export interface ListRow {
   id: number;
@@ -48,11 +49,15 @@ export function createList(name: string, userId: number | null = null): ListRow 
 }
 
 // Makes a list someone's (or the family's, with null). It goes to the end
-// of its new group.
+// of its new group. Going private clears its tasks' owners; going family
+// leaves them unowned.
 export function setListOwner(id: number, userId: number | null): void {
-  db.query<unknown, [number | null, number, number]>(
-    "UPDATE lists SET user_id = ?, position = ? WHERE id = ?",
-  ).run(userId, nextPosition(), id);
+  db.transaction(() => {
+    db.query<unknown, [number | null, number, number]>(
+      "UPDATE lists SET user_id = ?, position = ? WHERE id = ?",
+    ).run(userId, nextPosition(), id);
+    clearPrivateOwners(id);
+  })();
 }
 
 export function deleteList(id: number): void {

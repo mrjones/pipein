@@ -45,7 +45,11 @@ CREATE TABLE IF NOT EXISTS tasks (
   position         REAL    NOT NULL,
   origin_inbox_id  INTEGER REFERENCES inbox_items(id) ON DELETE SET NULL,
   created_at       TEXT    NOT NULL DEFAULT (datetime('now')),
-  snooze_until     TEXT
+  snooze_until     TEXT,
+  -- Who has picked it up; empty means nobody. Only set on family lists (on
+  -- a private list the list's person is the implicit owner). Added to older
+  -- databases by migrateTaskOwners (src/db/migrations.ts).
+  owner_id         INTEGER REFERENCES users(id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_list   ON tasks(list_id, position);

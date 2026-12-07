@@ -1,10 +1,11 @@
 import type { FC } from "hono/jsx";
 import type { InboxItemRow } from "../db/inbox.ts";
 import type { ListRow } from "../db/lists.ts";
-import type { TaskRow } from "../db/tasks.ts";
+import type { TaskRow, TaskWithListRow } from "../db/tasks.ts";
 import type { UserRow } from "../db/users.ts";
-import type { VisibleLists } from "../db/visible.ts";
+import type { OwnerTasks, VisibleLists } from "../db/visible.ts";
 import { Layout } from "./layout.tsx";
+import { CrossListRow, OwnerButton, OwnerSelect } from "./tasks.tsx";
 
 function isFamily(item: InboxItemRow): boolean {
   return item.user_id === null;
@@ -104,13 +105,18 @@ export const InboxPage: FC<{
   </Layout>
 );
 
-// The family page. Slice 2 has the family inbox; slice 3 adds family tasks
-// with no owner and family tasks per person as further sections.
+// The family page: the family inbox, then active family tasks nobody has
+// picked up (one "give to" button per person), then active family tasks
+// per person (each can be released back to nobody).
 export const FamilyPage: FC<{
   user: UserRow;
   items: InboxItemRow[];
   familyLists: ListRow[];
-}> = ({ user, items, familyLists }) => (
+  unowned: TaskWithListRow[];
+  byOwner: OwnerTasks[];
+  members: UserRow[];
+  today: string;
+}> = ({ user, items, familyLists, unowned, byOwner, members, today }) => (
   <Layout title="family" activePath="/family" user={user}>
     <h1>family</h1>
     <section class="family-inbox">
@@ -127,6 +133,42 @@ export const FamilyPage: FC<{
         <InboxRows items={items} targets={{ mine: [], family: familyLists }} />
       )}
     </section>
+    <section class="family-unowned">
+      <h2>no owner ({unowned.length})</h2>
+      {unowned.length === 0 ? (
+        <p class="empty">Every family task has an owner.</p>
+      ) : (
+        <ul class="due-list">
+          {unowned.map((t) => (
+            <CrossListRow task={t} today={today}>
+              {members.map((m) => (
+                <OwnerButton
+                  task={t}
+                  ownerId={m.id}
+                  label={`give to ${m.name}`}
+                />
+              ))}
+            </CrossListRow>
+          ))}
+        </ul>
+      )}
+    </section>
+    <section class="family-owned">
+      {byOwner.map((g) => (
+        <>
+          <h2>
+            {g.owner.name} ({g.tasks.length})
+          </h2>
+          <ul class="due-list" data-owner={g.owner.id}>
+            {g.tasks.map((t) => (
+              <CrossListRow task={t} today={today}>
+                <OwnerButton task={t} ownerId={null} label="release" />
+              </CrossListRow>
+            ))}
+          </ul>
+        </>
+      ))}
+    </section>
   </Layout>
 );
 
@@ -138,7 +180,9 @@ export const ProcessPage: FC<{
   tasks: TaskRow[];
   // Names of the lists `tasks` are on, which needn't be in `lists`.
   listNames: Map<number, string>;
-}> = ({ user, item, lists, tasks, listNames }) => {
+  // Who a task on a family list can be given to.
+  members: UserRow[];
+}> = ({ user, item, lists, tasks, listNames, members }) => {
   const family = isFamily(item);
   const hasTargets = lists.mine.length + lists.family.length > 0;
   return (
@@ -204,6 +248,12 @@ export const ProcessPage: FC<{
             <span>due date (optional)</span>
             <input type="date" name="due_date" />
           </label>
+          {lists.family.length > 0 && (
+            <label>
+              <span>owner (family lists only)</span>
+              <OwnerSelect members={members} selected={null} />
+            </label>
+          )}
           <div class="actions">
             <button
               type="submit"

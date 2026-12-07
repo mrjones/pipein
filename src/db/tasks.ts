@@ -12,10 +12,13 @@ export interface TaskRow {
   origin_inbox_id: number | null;
   created_at: string;
   snooze_until: string | null;
+  // Who has picked it up; null means nobody. Only ever set on family lists
+  // (see clearPrivateOwners).
+  owner_id: number | null;
 }
 
 const COLS =
-  "id, list_id, title, description, due_date, done, done_at, position, origin_inbox_id, created_at, snooze_until";
+  "id, list_id, title, description, due_date, done, done_at, position, origin_inbox_id, created_at, snooze_until, owner_id";
 
 export function hasDoneTasks(listId: number): boolean {
   const row = db
@@ -112,6 +115,8 @@ export interface NewTaskOptions {
   originInboxId?: number | null;
   dueDate?: string | null;
   atTop?: boolean;
+  // Ignored (left empty) unless the list is a family list.
+  ownerId?: number | null;
 }
 
 export function createTask(
@@ -135,13 +140,13 @@ export function createTask(
       .get(listId);
     position = (max?.max_pos ?? 0) + 1.0;
   }
-  return db
+  const task = db
     .query<
       TaskRow,
-      [number, string, string | null, number, number | null]
+      [number, string, string | null, number, number | null, number | null]
     >(
-      `INSERT INTO tasks (list_id, title, due_date, position, origin_inbox_id)
-       VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO tasks (list_id, title, due_date, position, origin_inbox_id, owner_id)
+       VALUES (?, ?, ?, ?, ?, ?)
        RETURNING ${COLS}`,
     )
     .get(
@@ -150,12 +155,44 @@ export function createTask(
       options.dueDate ?? null,
       position,
       options.originInboxId ?? null,
+      options.ownerId ?? null,
     )!;
+  if (task.owner_id === null) return task;
+  clearPrivateOwners(listId);
+  return getTask(task.id)!;
 }
 
-// A task plus its list's name, for /due. The query lives in visible.ts.
-export interface DueTaskRow extends TaskRow {
+// The owner rule, and the only place it lives: an owner means something
+// only on a family list. On a private list the list's person is the
+// implicit owner and owner_id stays empty. Every write that can put an
+// owner on a private list calls this for the list concerned afterwards:
+// creating a task, setting its owner, and a list going private
+// (setListOwner). A future "move task to another list" must call it too.
+export function clearPrivateOwners(listId: number): void {
+  db.query<unknown, [number, number]>(
+    `UPDATE tasks SET owner_id = NULL
+     WHERE list_id = ? AND owner_id IS NOT NULL
+       AND (SELECT user_id FROM lists WHERE id = ?) IS NOT NULL`,
+  ).run(listId, listId);
+}
+
+// Gives a task to someone, or to nobody with null. On a private list the
+// owner is dropped (see clearPrivateOwners).
+export function setTaskOwner(id: number, ownerId: number | null): void {
+  const task = getTask(id);
+  if (!task) return;
+  db.query<unknown, [number | null, number]>(
+    "UPDATE tasks SET owner_id = ? WHERE id = ?",
+  ).run(ownerId, id);
+  clearPrivateOwners(task.list_id);
+}
+
+// A task plus its list's name and whose list it is, for the cross-list
+// pages (/due, /me, /family). The queries live in visible.ts.
+export interface TaskWithListRow extends TaskRow {
   list_name: string;
+  // The list's user_id: null means a family list.
+  list_user_id: number | null;
 }
 
 export function toggleDone(id: number): void {

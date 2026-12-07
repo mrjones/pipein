@@ -53,6 +53,7 @@ A user-named collection of tasks. Flat (no nesting, no tags) for now. Tasks with
 - `created_at`
 - `done_at`
 - `origin_inbox_id` (optional) — link back to the inbox item that produced it
+- `owner_id` (optional) — who has picked it up; only used on family lists (see "Family mode")
 - ordering within a list — *placement of this field (on the task vs. a join table) is an implementation question, deferred*
 
 ### List
@@ -161,10 +162,10 @@ We rely on **integration tests** as the primary safety net (with unit tests as a
 
 ### Navigation & layout
 
-- **Routes:** `/` redirects to `/inbox`. The inbox is the conceptual home. List management lives at `/lists` (create, delete, reorder). Individual lists at `/lists/:id`. Edit task at `/tasks/:id/edit`. Process inbox item at `/inbox/:id`. Cross-list due-date view at `/due`. Family page (family inbox) at `/family`.
+- **Routes:** `/` redirects to `/inbox`. The inbox is the conceptual home. List management lives at `/lists` (create, delete, reorder). Individual lists at `/lists/:id`. Edit task at `/tasks/:id/edit`. Process inbox item at `/inbox/:id`. Cross-list due-date view at `/due`. Family page at `/family`. My tasks at `/me`.
 - **Chrome on every page:**
   - **Global capture bar** (sticky at top, full-width). Always visible — central to the "frictionless capture" thesis. After submit, redirects back to the originating page (via `Referer`), so capture never yanks the user out of context.
-  - **Sidenav (desktop)** on the left: brand, inbox link with unprocessed badge, family link with badge, due link, my lists then family lists (each in stored order), "manage lists" subtle link at the bottom. Active page is highlighted.
+  - **Sidenav (desktop)** on the left: brand, inbox link with unprocessed badge, family link with badge, "my tasks" link, due link, my lists then family lists (each in stored order), "manage lists" subtle link at the bottom. Active page is highlighted.
   - **Mobile (<768px):** sidenav becomes a drawer (slides in from the left, with backdrop). A topbar shows the inbox and family links with badges + a hamburger button that toggles the drawer. Inbox stays one tap away on every page.
 - **Active highlighting:** the current path matches `activePath` passed by each route handler. Sub-pages map up: `/inbox/:id` → highlights inbox (family, for a family item); `/lists/:id` → highlights that list; `/tasks/:id/edit` → highlights the parent list.
 - **Crumbs:** dropped on most pages (sidenav makes them redundant). Kept on `/inbox/:id` (process page) since processing is a sub-flow not in the nav.
@@ -299,7 +300,7 @@ Problem: on ForwardEmail's free plan the webhook URL (secret included) is in a p
 - The login allowlist stays in `data/allowed-emails` (deliberately not editable from the UI: a stolen session shouldn't be able to grant itself more access).
 - Later, maybe: a "recently dropped" list on the settings page, so adding a new sender is one click.
 
-## Family mode: several users, private + family [in progress — design agreed 2026-12-07]
+## Family mode: several users, private + family [in progress — slices 1–3 done, slice 4 TBD]
 
 Goal: pipein becomes the task system for one family. Each person keeps private lists; anyone can capture into a shared family inbox; family tasks get an owner so it's clear what's picked up and what isn't.
 
@@ -308,7 +309,7 @@ Items marked *(proposed)* are defaults chosen while writing this up and not yet 
 ### Model — two new ideas plus a users table
 
 1. **Lists and inbox items belong to one person or to the family.** `lists.user_id` and `inbox_items.user_id`, nullable, referencing `users(id)`; empty means family. A task is private or family purely because of the list it's on — tasks have no flag of their own. [done — slice 2]
-2. **A task can have an owner.** `tasks.owner_id`, nullable, one person or nobody. It only matters on family lists; on a private list the owner is implicitly the list's person and the column stays empty.
+2. **A task can have an owner.** `tasks.owner_id`, nullable, one person or nobody. It only matters on family lists; on a private list the owner is implicitly the list's person and the column stays empty. [done — slice 3; see "Owners" below]
 3. **Users.** `users` table: `email` (unique, lowercased), `name`, `created_at`.
 
 Existing lists and inbox items all become the author's private ones. [done — slice 2; see "Mine vs family" below]
@@ -335,15 +336,33 @@ Existing lists and inbox items all become the author's private ones. [done — s
 - **Columns:** `lists.user_id`, `inbox_items.user_id` (nullable, `REFERENCES users(id)`). In `schema.sql` for fresh databases.
 - **Migration** (`migrateMineVsFamily` in `src/db/migrations.ts`, run from `src/db/index.ts` with the first allowlisted address): for each table, if `user_id` is missing, add it and give every existing row to that user (creating their row with the default name if needed), all in one transaction. The column's existence is the "already ran" marker, so on later startups an empty `user_id` is a genuine family row and is left alone. If there are rows to hand out and no allowlist, it throws and rolls back: the server refuses to start rather than make everything family. Written against a `Database` handle; `tests/migration.test.ts` runs it on a hand-built pre-slice-2 database. **Before deploying:** copy `data/pipein.db` aside and check the author's address is first in `data/allowed-emails`.
 - **Visibility module** `src/db/visible.ts`, every function taking the current user: `myLists`, `familyLists`, `visibleLists` (`{mine, family}`), `filingTargets(user, item)`, `myInboxItems`, `familyInboxItems`, `myInboxCount`, `familyInboxCount`, `visibleDueTasks`, `nextVisibleDueDate`. The sidenav, topbar, `/lists`, `/inbox`, `/family`, `/due`, the process page and the quick-accept dropdowns all use it. The unscoped `allLists` / `listInboxItems` / `unprocessedCount` remain for tests only. Loading one list, task or inbox item by id is not restricted.
-- **`/due` and the due badge:** tasks on my lists and family lists (slice 3 narrows the family part by owner).
+- **`/due` and the due badge:** tasks on my lists and family lists (narrowed by owner in slice 3, below).
 - **Lists:** sidenav shows my lists, then family lists under a small "family" label (no label when there are none). `/lists` shows two groups, "mine" and "family", each its own Sortable container (reorder within a group; `POST /lists/order` is unchanged). The create form has a "family" checkbox (`family=1`); without it the list is the creator's. Each row has "make family" / "make mine" (`POST /lists/:id/move`, `to=family|mine`, HTMX fragment like the other list actions); "mine" means the current user's, and the list goes to the end of its new group.
 - **Capture bar:** "mine | family" radios (`to=mine|family`) styled as a segmented control; no new JavaScript, Enter still submits. Defaults to mine; family on `/family` and on family list pages (`Layout`'s `captureTo` prop). `POST /inbox` with no `to` means mine; anything else but `mine`/`family` is a 400. Still redirects back to the capturing page.
 - **Inbox:** `/inbox` and its badge are my private items only.
 - **Move:** every inbox row and the process page have "move to family" / "move to mine" (`POST /inbox/:id/move`, `to=family|mine`, 303 back to the Referer). "Mine" means the current user's.
-- **`/family`:** linked from the sidenav and the mobile topbar, with a badge counting unprocessed family items. One section so far, "family inbox": the same rows and quick actions as `/inbox`, but quick-accept offers family lists only. With no family lists it says so and links to `/lists`. Slice 3 adds the other two sections and unowned tasks to the badge.
+- **`/family`:** linked from the sidenav and the mobile topbar, with a badge counting unprocessed family items. Section 1, "family inbox": the same rows and quick actions as `/inbox`, but quick-accept offers family lists only. With no family lists it says so and links to `/lists`. Slice 3 added the other two sections and unowned tasks to the badge (see "Owners").
 - **Process page:** a private item's dropdown has my lists and family lists (as `<optgroup>`s when both exist); a family item's has family lists only, and its crumb and highlighted nav item are "family". Filing a family item onto a private list is refused with a 400 (accept and add-task alike); other targets aren't checked. Accepting, discarding or finishing a family item lands on `/family`; a private one on `/inbox` as before.
 - **Email (interim):** `/ingest/email` has no logged-in user, so until slice 4 every ingested email goes to the private inbox of the first allowlisted address, whoever sent it (with no allowlist at all it answers 503 so ForwardEmail retries). Marked INTERIM in `src/routes/ingest.tsx`.
 - **Tests:** `tests/family.test.ts` (as both `OWNER` and `PARTNER`), `tests/migration.test.ts`, and an interim-rule block in `tests/ingest.test.ts`.
+
+### Owners [done — slice 3]
+
+- **Column:** `tasks.owner_id`, nullable, `REFERENCES users(id)`. In `schema.sql` for fresh databases; `migrateTaskOwners` (`src/db/migrations.ts`, run from `src/db/index.ts`) adds it to older ones, no backfill (every existing task is either on a private list, where it stays empty, or starts unowned). `tests/migration.test.ts` runs it on a hand-built pre-slice-3 database. **Before deploying:** copy `data/pipein.db` aside as usual; the migration only adds a column.
+- **The rule "a private list means no owner"** lives in one place: `clearPrivateOwners(listId)` in `src/db/tasks.ts`, one `UPDATE` that empties `owner_id` on that list's tasks if the list is private. Every write that could break the rule calls it afterwards: `createTask` (when given an owner), `setTaskOwner`, and `setListOwner` (in the same transaction). So filing onto a private list drops the owner, switching a list to private clears its tasks' owners, and switching to family leaves them unowned. There is no "move a task to another list" yet; when there is, it must call it too.
+- **Validation:** an owner field must be empty (nobody) or an existing user's id (`ownerFromForm` in `src/db/users.ts`); anything else is a 400, checked before anything is written.
+- **Process page:** an "owner (family lists only)" dropdown (`owner_id`: "nobody" plus each person by name, default nobody) whenever a family list is among the filing targets. No JavaScript: if the chosen list is private the server drops the owner. Quick-accept is unchanged and makes an unowned task.
+- **Task edit page:** an owner dropdown for a task on a family list. A form without the field (private list) leaves the owner alone.
+- **`POST /tasks/:id/owner`** (`owner_id` = a user id, or empty for nobody; missing is a 400): one-click give, take and release. Plain form POST, 303 back to the Referer (fallback `/family`). On a private list the owner is ignored. Anyone can give any family task to anyone (one family, no roles).
+- **Family list pages** show each task's owner after the title: the name, or a muted "no owner" (also in the HTMX fragments). Private list pages are unchanged.
+- **People:** "everyone a task can be given to" is `familyMembers` (every `users` row, oldest account first). Someone removed from the login allowlist keeps their row, so they still appear in owner dropdowns and give buttons.
+- **"Active"** = not done and not snoozed (snooze elapsed counts), the rule `/due` always used. Due date not required except on `/due`.
+- **`/family`** sections 2 and 3: "no owner (N)" lists active unowned family tasks with one "give to <name>" button per person; then one "<name> (N)" group per person who has any active family tasks, each row with "release". Rows reuse `/due`'s cross-list row (tick box, title → edit page, list tag, due badge; no delete), ordered by list (nav order) then position.
+- **Family badge** (sidenav and mobile topbar) = unprocessed family inbox items + active family tasks with no owner (`familyBadgeCount`).
+- **`/me`** ("my tasks" in the sidenav, so in the mobile drawer too): active tasks on my private lists plus active family tasks that are mine or nobody's, grouped by list in nav order (my lists, then family lists marked "family"). Unowned family tasks show a muted "no owner" and a "take it" button; rows tick off like on `/due` and land back on `/me`. No badge.
+- **`/due` and the due badge:** the same set as `/me`, restricted to tasks with a due date. A family task someone else owns no longer shows.
+- **Visibility module:** `familyMembers`, `unownedFamilyTasks`, `unownedFamilyTaskCount`, `familyTasksByOwner`, `familyBadgeCount`, `myTasks` added to `src/db/visible.ts`; `visibleDueTasks` and `nextVisibleDueDate` narrowed. The "mine or nobody's" condition is one SQL fragment (`MY_TASK`) shared by `/me`, `/due` and the due badge.
+- **Tests:** `tests/owners.test.ts` (as both `OWNER` and `PARTNER`) and the `migrateTaskOwners` block in `tests/migration.test.ts`.
 
 ### Capture
 
@@ -356,21 +375,21 @@ Existing lists and inbox items all become the author's private ones. [done — s
 
 ### Views
 
-- **Family page (`/family`)** — doubles as the family inbox; there is no separate family inbox page. Section 1 built in slice 2; 2 and 3 are slice 3 *(proposed layout)*.
+- **Family page (`/family`)** — doubles as the family inbox; there is no separate family inbox page.
   1. Unprocessed family inbox items, with the same quick actions as the private inbox (accept offers family lists only). [done — slice 2]
-  2. Family tasks with no owner, each with one-click "give to <name>" buttons.
-  3. Family tasks per person.
-  - Sidenav badge on "family" = items in (1) + tasks in (2): everything still needing an owner. (Slice 2 counts (1) only.)
-- **My view (`/me`)** *(proposed)* — active tasks on my private lists, plus family tasks that are mine or have no owner (the latter marked). `/due` and the sidenav due badge use the same set.
+  2. Active family tasks with no owner, each with one-click "give to <name>" buttons. [done — slice 3]
+  3. Active family tasks per person, each with "release". [done — slice 3]
+  - Sidenav badge on "family" = items in (1) + tasks in (2): everything still needing an owner. [done — slice 3]
+- **My view (`/me`)** — active tasks on my private lists, plus family tasks that are mine or have no owner (the latter marked, with "take it"). `/due` and the sidenav due badge use the same set. [done — slice 3]
 - **Inbox (`/inbox`)** — my private inbox only. [done — slice 2]
-- **Process page** — a private item can be filed to any of my lists or a family list; a family item to family lists only [done — slice 2]. An owner dropdown appears when the target is a family list (slice 3).
-- **Lists** — sidenav shows my lists, then family lists. Creating a list has a "family" option; `/lists` can switch a list between mine and family [done — slice 2]. Slice 3: going family leaves its tasks unowned; going private clears owners. Family list pages show every task with its owner; the task edit page gets an owner field.
+- **Process page** — a private item can be filed to any of my lists or a family list; a family item to family lists only [done — slice 2]. An owner dropdown appears when a family list is among the targets [done — slice 3].
+- **Lists** — sidenav shows my lists, then family lists. Creating a list has a "family" option; `/lists` can switch a list between mine and family [done — slice 2]. Going family leaves its tasks unowned; going private clears owners. Family list pages show every task with its owner; the task edit page has an owner field [done — slice 3].
 
 ### Slices (each ships with tests)
 
 1. [done] **Users.** Table, allowlist sync, current user available to every route, name on `/settings`, "signed in as" in the sidenav. No other visible change.
 2. [done] **Mine vs family.** Columns + migration, nav/dropdown filtering, family lists, list switch, capture toggle, move button, family inbox section on `/family`. Interim: ingested email goes to the first allowlisted user.
-3. [TBD] **Owners.** `tasks.owner_id`, owner on process/edit pages, the rest of `/family`, `/me`, `/due` filtering.
+3. [done] **Owners.** `tasks.owner_id`, owner on process/edit pages, the rest of `/family`, `/me`, `/due` filtering.
 4. [TBD] **Email.** `family@` routing, senders per user, DNS record, runbook update. Replaces slice 2's interim rule (all email → first allowlisted user's inbox).
 
 ### Later, not designed
@@ -393,12 +412,12 @@ Existing lists and inbox items all become the author's private ones. [done — s
 | Tech stack & architecture | [done] | Bun + Hono + SQLite + HTMX, deployed behind Apache at `pipein.mrjon.es`. |
 | Data model (concrete) | [done] | SQL schema above. `position` lives on `tasks` as `REAL`. |
 | Project bootstrap | [done] | `package.json`, `tsconfig.json`, `.gitignore`, schema migration, minimal Hono server on port 16916. |
-| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 294 tests, all green. |
+| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 340 tests, all green. |
 | Email-forward ingest, Phase A | [done] | `POST /ingest/email`, shared-secret auth (header or query), mailparser-shaped JSON, subject on first line of `raw_content`. |
 | Email-forward ingest, Phase B | [done] | ForwardEmail.net MX + webhook TXT record at Gandi; see `email-ingestion.md`. |
 | HTTPS + Google login | [done] | See "Going public". |
 | Email ingest verification | [done] | ForwardEmail source check + allowed senders (`/settings`). |
-| Family mode | [in progress] | Design agreed 2026-12-07; four slices. Slices 1 (users) and 2 (mine vs family) done; 3–4 TBD. |
+| Family mode | [in progress] | Design agreed 2026-12-07; four slices. Slices 1 (users), 2 (mine vs family) and 3 (owners) done; 4 (email) TBD. |
 | MVP build | [in progress] | See checklist below. |
 
 ## Open questions

@@ -9,11 +9,15 @@ import {
 } from "../db/inbox.ts";
 import { getList, type ListRow } from "../db/lists.ts";
 import { createTask, tasksFromInboxItem } from "../db/tasks.ts";
+import { ownerFromForm } from "../db/users.ts";
 import {
   familyInboxItems,
   familyLists,
+  familyMembers,
+  familyTasksByOwner,
   filingTargets,
   myInboxItems,
+  unownedFamilyTasks,
   visibleLists,
 } from "../db/visible.ts";
 import { FamilyPage, InboxPage, ProcessPage } from "../views/inbox.tsx";
@@ -21,6 +25,10 @@ import { FamilyPage, InboxPage, ProcessPage } from "../views/inbox.tsx";
 export const inboxRouter = new Hono();
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
 
 // Where an item lives: done with a family item, you land on /family.
 function homeOf(item: InboxItemRow): string {
@@ -61,11 +69,16 @@ inboxRouter.get("/inbox", (c) => {
 
 inboxRouter.get("/family", (c) => {
   const user = c.get("user");
+  const today = todayIso();
   return c.html(
     <FamilyPage
       user={user}
       items={familyInboxItems(user)}
       familyLists={familyLists(user)}
+      unowned={unownedFamilyTasks(user, today)}
+      byOwner={familyTasksByOwner(user, today)}
+      members={familyMembers(user)}
+      today={today}
     />,
   );
 });
@@ -102,6 +115,7 @@ inboxRouter.get("/inbox/:id", (c) => {
       lists={filingTargets(c.get("user"), item)}
       tasks={tasks}
       listNames={listNames}
+      members={familyMembers(c.get("user"))}
     />,
   );
 });
@@ -131,7 +145,16 @@ inboxRouter.post("/inbox/:id/tasks", async (c) => {
     dueDate = dueRaw;
   }
 
-  createTask(listId, title, { originInboxId: id, dueDate, atTop: true });
+  // Only kept on a family list; createTask drops it on a private one.
+  const ownerId = ownerFromForm(String(form.get("owner_id") ?? ""));
+  if (ownerId === undefined) return c.text("bad owner_id", 400);
+
+  createTask(listId, title, {
+    originInboxId: id,
+    dueDate,
+    atTop: true,
+    ownerId,
+  });
 
   if (c.req.query("finish") === "1") {
     markProcessed(id);

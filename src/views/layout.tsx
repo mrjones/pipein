@@ -2,7 +2,7 @@ import type { FC, PropsWithChildren } from "hono/jsx";
 import type { ListRow } from "../db/lists.ts";
 import type { UserRow } from "../db/users.ts";
 import {
-  familyInboxCount,
+  familyBadgeCount,
   myInboxCount,
   nextVisibleDueDate,
   visibleLists,
@@ -50,6 +50,10 @@ const CaptureBar: FC<{ captureTo: CaptureTo }> = ({ captureTo }) => (
   </header>
 );
 
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
 const NavListItems: FC<{ lists: ListRow[]; activePath: string }> = ({
   lists,
   activePath,
@@ -73,7 +77,7 @@ const SideNav: FC<{ activePath: string; user: UserRow }> = ({
 }) => {
   const lists = visibleLists(user);
   const unprocessed = myInboxCount(user);
-  const familyCount = familyInboxCount(user);
+  const familyCount = familyBadgeCount(user, todayIso());
   const isInbox = activePath === "/inbox";
   const isManage = activePath === "/lists";
   return (
@@ -95,13 +99,18 @@ const SideNav: FC<{ activePath: string; user: UserRow }> = ({
         </span>
       </a>
       <a
+        href="/me"
+        class={activePath === "/me" ? "nav-item active" : "nav-item"}
+      >
+        <span>my tasks</span>
+      </a>
+      <a
         href="/due"
         class={activePath === "/due" ? "nav-item active" : "nav-item"}
       >
         <span>due</span>
         {(() => {
-          const today = new Date().toISOString().slice(0, 10);
-          const next = nextVisibleDueDate(user, today);
+          const next = nextVisibleDueDate(user, todayIso());
           if (!next) return null;
           const b = dueBadge(next);
           return (
@@ -158,7 +167,7 @@ const MobileTopbar: FC<{ activePath: string; user: UserRow }> = ({
   user,
 }) => {
   const unprocessed = myInboxCount(user);
-  const familyCount = familyInboxCount(user);
+  const familyCount = familyBadgeCount(user, todayIso());
   return (
     <nav class="topbar">
       <a

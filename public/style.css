@@ -926,3 +926,35 @@ div.item-actions {
   margin: 1.5rem 0 0;
 }
 div.item-actions form { margin: 0; }
+
+/* Owners (slice 3): owner tag on family list rows, /family and /me. */
+ul.tasks li.task .owner,
+ul.due-list li.task .owner {
+  flex: 0 0 auto;
+  font-size: 0.8rem;
+}
+ul.tasks li.task .owner.none,
+ul.due-list li.task .owner.none {
+  color: var(--muted);
+  font-style: italic;
+}
+ul.due-list li.task { flex-wrap: wrap; }
+ul.due-list li.task .title { min-width: 8rem; }
+ul.due-list form.owner-form button {
+  padding: 0.25rem 0.6rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+ul.due-list form.owner-form button:hover { color: var(--accent); }
+
+section.family-unowned,
+section.family-owned,
+section.my-list { margin: 1.5rem 0 0; }
+section.my-list h2 a { color: inherit; text-decoration: none; }
+section.my-list h2 a:hover { color: var(--accent); }
+section.my-list h2 .family-tag {
+  margin-left: 0.5rem;
+  font-size: 0.75rem;
+  font-weight: normal;
+  color: var(--muted);
+}

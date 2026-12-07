@@ -65,3 +65,12 @@ export function syncUsers(emails: Iterable<string>): void {
 export function renameUser(id: number, name: string): void {
   db.query("UPDATE users SET name = ? WHERE id = ?").run(name, id);
 }
+
+// Reads an owner form field: empty means nobody, otherwise it must be an
+// existing user's id. Anything else gives undefined (callers answer 400).
+export function ownerFromForm(raw: string): number | null | undefined {
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  if (!/^\d+$/.test(trimmed)) return undefined;
+  return getUser(Number(trimmed))?.id ?? undefined;
+}

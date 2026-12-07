@@ -4,7 +4,7 @@
 
 ## What we're building
 
-A personal TODO app — single-user (the author), highly customized to personal preference, not for distribution. Two parallel goals:
+A personal TODO app, highly customized to personal preference, not for distribution. It started single-user (the author); it is growing into the task system for one family (see "Family mode" below). Two parallel goals:
 
 1. Build the app and use it daily.
 2. Experiment with this disciplined "vibe coding" workflow.
@@ -245,7 +245,7 @@ Connect a real inbound-email service so emails sent to e.g. `inbox@mrjon.es` arr
 - **Schema normalization:** if/when we want to query/sort/filter by sender or subject, promote `from`/`subject`/`received_at` to dedicated columns. Until then, the formatted `raw_content` blob is sufficient.
 - **Other capture paths** (share-sheet, voice, fast-launch) — separate slices, separate `source` values.
 
-## Going public: HTTPS + Google login [in progress]
+## Going public: HTTPS + Google login [done]
 
 Goal: publish the repo on GitHub publicly. Before that, the running app must not be readable by strangers: today it's plain HTTP on a public port with no login.
 
@@ -298,6 +298,69 @@ Problem: on ForwardEmail's free plan the webhook URL (secret included) is in a p
 - The login allowlist stays in `data/allowed-emails` (deliberately not editable from the UI: a stolen session shouldn't be able to grant itself more access).
 - Later, maybe: a "recently dropped" list on the settings page, so adding a new sender is one click.
 
+## Family mode: several users, private + family [TBD — design agreed 2026-12-07]
+
+Goal: pipein becomes the task system for one family. Each person keeps private lists; anyone can capture into a shared family inbox; family tasks get an owner so it's clear what's picked up and what isn't.
+
+Items marked *(proposed)* are defaults chosen while writing this up and not yet confirmed.
+
+### Model — two new ideas plus a users table
+
+1. **Lists and inbox items belong to one person or to the family.** `lists.user_id` and `inbox_items.user_id`, nullable; empty means family. A task is private or family purely because of the list it's on — tasks have no flag of their own.
+2. **A task can have an owner.** `tasks.owner_id`, nullable, one person or nobody. It only matters on family lists; on a private list the owner is implicitly the list's person and the column stays empty.
+3. **Users.** `users` table: `email` (unique, lowercased), `name`, `created_at`.
+
+Existing lists and inbox items all become the author's private ones.
+
+### Decisions
+
+- **One family.** No households, roles, memberships, or invitations. "Family" means everyone who can log in.
+- **Noise, not privacy (for now).** Other people's private lists and inbox items are left out of the nav, dashboards, `/due`, dropdowns and badges, but nothing stops a logged-in user opening one by URL. To keep a later move to real privacy cheap, every "what does this user see" query goes through one module that takes the current user; enforcement later means adding checks where rows are loaded by id.
+- **Assigning = creating a task with an owner.** Inbox items never have an owner.
+- **Several family lists are supported**, though one may be all that's used.
+- **One owner per task.** No shared ownership, comments, activity history, or notifications.
+
+### Users *(proposed)*
+
+- The login allowlist (`data/allowed-emails`) stays the only way to add a person. A `users` row is created for each allowlisted address at startup and at login, so a new person can be given tasks before they first sign in.
+- `name` defaults to the part of the email before the `@`; editable on `/settings`.
+- Removing someone from the allowlist stops their login; their row and tasks stay.
+- Migration: existing lists, inbox items and allowed senders go to the first address in the allowlist (the author). Copy `data/pipein.db` aside before running it.
+
+### Capture
+
+- **Capture bar:** a "mine | family" toggle. Defaults to mine; defaults to family on the family page and on family list pages *(proposed)*.
+- **Email:** `family@pipein.mrjon.es` → family inbox. Any other address on the domain (today: `inbox@`) → the sender's private inbox. If a message is addressed to both, family wins.
+- **Senders belong to users:** `allowed_senders.user_id`. The verified From address already tells us who sent it. Each person manages their own addresses on `/settings`; a new user's login address is added automatically *(proposed)*.
+- **DNS:** one more ForwardEmail TXT record for the `family` alias, added by hand at Gandi (exact record in `email-ingestion.md` when this slice lands).
+- **Wrong inbox:** each inbox item has a "move to family" / "move to mine" button.
+
+### Views
+
+- **Family page (`/family`)** *(proposed layout)* — doubles as the family inbox; there is no separate family inbox page.
+  1. Unprocessed family inbox items, with the same quick actions as the private inbox (accept offers family lists only).
+  2. Family tasks with no owner, each with one-click "give to <name>" buttons.
+  3. Family tasks per person.
+  - Sidenav badge on "family" = items in (1) + tasks in (2): everything still needing an owner.
+- **My view (`/me`)** *(proposed)* — active tasks on my private lists, plus family tasks that are mine or have no owner (the latter marked). `/due` and the sidenav due badge use the same set.
+- **Inbox (`/inbox`)** — my private inbox only.
+- **Process page** — a private item can be filed to any of my lists or a family list; a family item to family lists only. An owner dropdown appears when the target is a family list.
+- **Lists** — sidenav shows my lists, then family lists. Creating a list has a "family" option; `/lists` can switch a list between mine and family (going family leaves its tasks unowned; going private clears owners). Family list pages show every task with its owner; the task edit page gets an owner field.
+
+### Slices (each ships with tests)
+
+1. [TBD] **Users.** Table, allowlist sync, current user available to every route, name on `/settings`, "signed in as" in the sidenav. No other visible change.
+2. [TBD] **Mine vs family.** Columns + migration, nav/dropdown filtering, family lists, list switch, capture toggle, move button, family inbox section on `/family`.
+3. [TBD] **Owners.** `tasks.owner_id`, owner on process/edit pages, the rest of `/family`, `/me`, `/due` filtering.
+4. [TBD] **Email.** `family@` routing, senders per user, DNS record, runbook update.
+
+### Later, not designed
+
+- Real privacy (see "Noise, not privacy").
+- E-paper dashboard in the house: a read-only rendering of `/family`. Will need a way in that isn't a Google login.
+- Capture from an iPhone: the web share-target route doesn't exist on iOS; the equivalent is an iOS Shortcut that posts to pipein.
+- Notifications when something is assigned.
+
 ## Backlog (operational)
 
 - **TLS.** See "Going public" above.
@@ -313,9 +376,10 @@ Problem: on ForwardEmail's free plan the webhook URL (secret included) is in a p
 | Project bootstrap | [done] | `package.json`, `tsconfig.json`, `.gitignore`, schema migration, minimal Hono server on port 16916. |
 | Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 209 tests, all green. |
 | Email-forward ingest, Phase A | [done] | `POST /ingest/email`, shared-secret auth (header or query), mailparser-shaped JSON, subject on first line of `raw_content`. |
-| Email-forward ingest, Phase B | [TBD] | DNS at Gandi + ForwardEmail.net webhook config + production env var. |
+| Email-forward ingest, Phase B | [done] | ForwardEmail.net MX + webhook TXT record at Gandi; see `email-ingestion.md`. |
 | HTTPS + Google login | [done] | See "Going public". |
 | Email ingest verification | [done] | ForwardEmail source check + allowed senders (`/settings`). |
+| Family mode | [TBD] | Design agreed 2026-12-07; four slices, none started. |
 | MVP build | [in progress] | See checklist below. |
 
 ## Open questions

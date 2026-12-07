@@ -1,6 +1,10 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { migrateMineVsFamily, migrateTaskOwners } from "../src/db/migrations.ts";
+import {
+  migrateMineVsFamily,
+  migrateSenderUsers,
+  migrateTaskOwners,
+} from "../src/db/migrations.ts";
 import { db as appDb } from "../src/db/index.ts";
 import { OWNER, PARTNER } from "./helpers.ts";
 
@@ -285,5 +289,119 @@ describe("migrateTaskOwners", () => {
       )
       .all();
     expect(fk).toContainEqual({ table: "users", from: "owner_id" });
+  });
+});
+
+// The schema as it was just before family mode slice 4: allowed_senders
+// with no user_id. This is what the production database looks like when
+// migrateSenderUsers first runs.
+function preSenderUsersDb({ withSenders = true } = {}): Database {
+  const db = preOwnersDb();
+  migrateTaskOwners(db);
+  db.exec(`
+    CREATE TABLE allowed_senders (
+      email       TEXT PRIMARY KEY,
+      created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+  if (withSenders) {
+    db.exec(`
+      INSERT INTO allowed_senders (email) VALUES ('${OWNER}'), ('work@example.com');
+    `);
+  }
+  return db;
+}
+
+// Read with a fresh statement, for the same reason as tasksNow.
+function sendersNow(db: Database): Record<string, unknown>[] {
+  return db
+    .prepare("SELECT * FROM allowed_senders ORDER BY email")
+    .all() as Record<string, unknown>[];
+}
+
+function sendersHaveUserId(db: Database): boolean {
+  return (
+    db
+      .query(
+        "SELECT 1 FROM pragma_table_info('allowed_senders') WHERE name = 'user_id'",
+      )
+      .get() !== null
+  );
+}
+
+describe("migrateSenderUsers", () => {
+  test("gives every existing sender to the first allowlisted user", () => {
+    const db = preSenderUsersDb();
+    const before = sendersNow(db);
+    const usersBefore = snapshot(db).users;
+    migrateSenderUsers(db, OWNER);
+    const after = sendersNow(db);
+    expect(after.map((r) => r.user_id)).toEqual([1, 1]);
+    expect(after.map(({ user_id: _, ...rest }) => rest)).toEqual(before);
+    expect(snapshot(db).users).toEqual(usersBefore);
+  });
+
+  test("creates the owner's user row if it isn't there yet", () => {
+    const db = preSenderUsersDb();
+    migrateSenderUsers(db, "newauthor@example.com");
+    const author = db
+      .query<{ id: number; name: string }, [string]>(
+        "SELECT id, name FROM users WHERE email = ?",
+      )
+      .get("newauthor@example.com")!;
+    expect(author.name).toBe("newauthor");
+    expect(sendersNow(db).map((r) => r.user_id)).toEqual([author.id, author.id]);
+  });
+
+  test("an empty table needs no allowlisted address", () => {
+    const db = preSenderUsersDb({ withSenders: false });
+    const usersBefore = snapshot(db).users;
+    migrateSenderUsers(db, null);
+    expect(sendersHaveUserId(db)).toBe(true);
+    expect(snapshot(db).users).toEqual(usersBefore);
+  });
+
+  test("with senders and no allowlisted address, it fails loudly and changes nothing", () => {
+    const db = preSenderUsersDb();
+    const before = sendersNow(db);
+    expect(() => migrateSenderUsers(db, null)).toThrow(/login allowlist/);
+    expect(sendersHaveUserId(db)).toBe(false);
+    expect(sendersNow(db)).toEqual(before);
+
+    migrateSenderUsers(db, OWNER);
+    expect(sendersNow(db).map((r) => r.user_id)).toEqual([1, 1]);
+  });
+
+  test("running it a second time changes nothing", () => {
+    const db = preSenderUsersDb();
+    migrateSenderUsers(db, OWNER);
+    db.exec(
+      "INSERT INTO allowed_senders (email, user_id) VALUES ('pat@example.net', 2)",
+    );
+    const once = sendersNow(db);
+    migrateSenderUsers(db, PARTNER);
+    expect(sendersNow(db)).toEqual(once);
+    migrateSenderUsers(db, null);
+    expect(sendersNow(db)).toEqual(once);
+  });
+
+  test("the added column refuses a user that doesn't exist", () => {
+    const db = preSenderUsersDb();
+    migrateSenderUsers(db, OWNER);
+    expect(() =>
+      db.exec(
+        "INSERT INTO allowed_senders (email, user_id) VALUES ('x@example.com', 999)",
+      ),
+    ).toThrow();
+  });
+
+  test("the app's own database has the column, with a foreign key to users", () => {
+    expect(sendersHaveUserId(appDb)).toBe(true);
+    const fk = appDb
+      .query<{ table: string; from: string }, []>(
+        "SELECT \"table\", \"from\" FROM pragma_foreign_key_list('allowed_senders')",
+      )
+      .all();
+    expect(fk).toContainEqual({ table: "users", from: "user_id" });
   });
 });

@@ -290,21 +290,21 @@ Problem: on ForwardEmail's free plan the webhook URL (secret included) is in a p
 - Failure → `403`. DNS lookup error → `503` so ForwardEmail retries rather than dropping mail.
 
 ### Layer B — the email really came from an allowed sender
-- The From address (`from.value[0].address`) must be on the **allowed senders** list, *and* `dmarc.status.result` must be `"pass"` with `dmarc.status.header.from` equal to that address's domain. DMARC pass means SPF or DKIM passed *aligned* with the From domain, so a forged From fails. (Gmail DKIM-signs, so mail sent or forwarded from Gmail passes.)
+- The From address (`from.value[0].address`) must be on the **allowed senders** list (since family mode slice 4: someone's list, and that someone must still be on the login allowlist), *and* `dmarc.status.result` must be `"pass"` with `dmarc.status.header.from` equal to that address's domain. DMARC pass means SPF or DKIM passed *aligned* with the From domain, so a forged From fails. (Gmail DKIM-signs, so mail sent or forwarded from Gmail passes.)
 - Not allowed → `200` with no inbox item (so ForwardEmail doesn't retry junk for days), logged as dropped with the sender and reason.
 - Empty list → all email is dropped (fail closed).
 
 ### Allowed senders setting
-- Stored in the DB (`allowed_senders` table: `email` primary key, lowercased; `created_at`), not in the repo.
-- **`/settings` page**, linked from the sidenav: lists the addresses with a remove button, plus an add form. Basic `x@y.z` validation, dedupes. Warns when the list is empty. Plain form POSTs with redirect back.
+- Stored in the DB (`allowed_senders` table: `email` primary key, lowercased; `created_at`; since family mode slice 4, `user_id`), not in the repo.
+- **`/settings` page**, linked from the sidenav: lists the addresses with a remove button, plus an add form. Basic `x@y.z` validation, dedupes. Warns when the list is empty. Plain form POSTs with redirect back. Since slice 4 each person sees and edits only their own addresses ("addresses you send from"; see "Email" under "Family mode").
 - The login allowlist stays in `data/allowed-emails` (deliberately not editable from the UI: a stolen session shouldn't be able to grant itself more access).
 - Later, maybe: a "recently dropped" list on the settings page, so adding a new sender is one click.
 
-## Family mode: several users, private + family [in progress — slices 1–3 done, slice 4 TBD]
+## Family mode: several users, private + family [done — slices 1–4]
 
 Goal: pipein becomes the task system for one family. Each person keeps private lists; anyone can capture into a shared family inbox; family tasks get an owner so it's clear what's picked up and what isn't.
 
-Items marked *(proposed)* are defaults chosen while writing this up and not yet confirmed. Parts already built say which slice built them.
+Each part says which slice built it.
 
 ### Model — two new ideas plus a users table
 
@@ -329,7 +329,7 @@ Existing lists and inbox items all become the author's private ones. [done — s
 - Removing someone from the allowlist stops their login; their row and tasks stay.
 - **Current user in code:** `requireLogin` puts the `users` row on the Hono context; route handlers read it with `c.get("user")` (typed via Hono's `ContextVariableMap`, declared in `src/auth/middleware.ts`). Unset on public paths. Page components take a `user` prop and pass it to `Layout`, which requires it; the sidenav shows "signed in as <name>" above log out.
 - **Tests:** `tests/setup.ts` allowlists `owner@example.com` and `partner@example.com`; `tests/helpers.ts` exports `OWNER`, `PARTNER`, and `requestAs` / `postFormAs` / `getTextAs` for acting as a given user (`request` / `postForm` / `getText` stay the owner).
-- Migration: existing lists, inbox items and allowed senders go to the first address in the allowlist (the author). Copy `data/pipein.db` aside before running it. (Lists and inbox items: done in slice 2, below. Allowed senders: slice 4.)
+- Migration: existing lists, inbox items and allowed senders go to the first address in the allowlist (the author). Copy `data/pipein.db` aside before running it. (Lists and inbox items: done in slice 2, below. Allowed senders: done in slice 4, see "Email".)
 
 ### Mine vs family [done — slice 2]
 
@@ -343,8 +343,8 @@ Existing lists and inbox items all become the author's private ones. [done — s
 - **Move:** every inbox row and the process page have "move to family" / "move to mine" (`POST /inbox/:id/move`, `to=family|mine`, 303 back to the Referer). "Mine" means the current user's.
 - **`/family`:** linked from the sidenav and the mobile topbar, with a badge counting unprocessed family items. Section 1, "family inbox": the same rows and quick actions as `/inbox`, but quick-accept offers family lists only. With no family lists it says so and links to `/lists`. Slice 3 added the other two sections and unowned tasks to the badge (see "Owners").
 - **Process page:** a private item's dropdown has my lists and family lists (as `<optgroup>`s when both exist); a family item's has family lists only, and its crumb and highlighted nav item are "family". Filing a family item onto a private list is refused with a 400 (accept and add-task alike); other targets aren't checked. Accepting, discarding or finishing a family item lands on `/family`; a private one on `/inbox` as before.
-- **Email (interim):** `/ingest/email` has no logged-in user, so until slice 4 every ingested email goes to the private inbox of the first allowlisted address, whoever sent it (with no allowlist at all it answers 503 so ForwardEmail retries). Marked INTERIM in `src/routes/ingest.tsx`.
-- **Tests:** `tests/family.test.ts` (as both `OWNER` and `PARTNER`), `tests/migration.test.ts`, and an interim-rule block in `tests/ingest.test.ts`.
+- **Email (interim, replaced by slice 4):** until slice 4, every ingested email went to the private inbox of the first allowlisted address, whoever sent it. See "Email" below for what replaced it.
+- **Tests:** `tests/family.test.ts` (as both `OWNER` and `PARTNER`) and `tests/migration.test.ts`.
 
 ### Owners [done — slice 3]
 
@@ -367,11 +367,22 @@ Existing lists and inbox items all become the author's private ones. [done — s
 ### Capture
 
 - **Capture bar:** a "mine | family" toggle. Defaults to mine; defaults to family on the family page and on family list pages. [done — slice 2]
-- **Email:** `family@pipein.mrjon.es` → family inbox. Any other address on the domain (today: `inbox@`) → the sender's private inbox. If a message is addressed to both, family wins.
-- **Senders belong to users:** `allowed_senders.user_id`. The verified From address already tells us who sent it. Each person manages their own addresses on `/settings`; a new user's login address is added automatically *(proposed)*.
-- **DNS:** one more ForwardEmail TXT record for the `family` alias, added by hand at Gandi (exact record in `email-ingestion.md` when this slice lands).
+- **Email:** `family@pipein.mrjon.es` → family inbox. Any other address on the domain (today: `inbox@`) → the sender's private inbox. If a message is addressed to both, family wins. [done — slice 4]
+- **Senders belong to users:** `allowed_senders.user_id`. The verified From address tells us who sent it. Each person manages their own addresses on `/settings`; a new user's login address is added automatically. [done — slice 4]
+- **DNS:** one more ForwardEmail TXT record for the `family` alias, added by hand at Gandi (exact record in `email-ingestion.md`). [documented — slice 4; the record itself is a manual step at deploy]
 - **Wrong inbox:** each inbox item has a "move to family" / "move to mine" button. [done — slice 2]
-- **Interim, until slice 4:** all ingested email goes to the first allowlisted user's private inbox (see "Mine vs family").
+
+### Email [done — slice 4]
+
+- **Column:** `allowed_senders.user_id`, nullable, `REFERENCES users(id)`. The address stays the primary key, so one address belongs to exactly one person. In `schema.sql` for fresh databases.
+- **Migration** (`migrateSenderUsers` in `src/db/migrations.ts`, run from `src/db/index.ts` after the others): same pattern as `migrateMineVsFamily`. If `user_id` is missing, add it and give every existing address to the first allowlisted address (creating that user if needed), in one transaction; the column's existence is the "already ran" marker. With addresses to hand out and no allowlist it throws and rolls back, so the server refuses to start. The two migrations share the "find or create the owner" step. `tests/migration.test.ts` runs it on a hand-built pre-slice-4 database.
+- **Who sent it:** the verified From address (after the existing secret, ForwardEmail-source, recipient-domain and DMARC checks, unchanged and in the same order) is looked up in `allowed_senders`; its row's user is the sender. No row → dropped as before. A row whose user is no longer on the login allowlist (`data/allowed-emails`, read on every request) → dropped the same way (`200`, `dropped: true`, a log line with the reason): taking someone off the allowlist cuts off their email as well as their login. A row with an empty `user_id` can't arise after the migration and would be treated as no row.
+- **Which inbox:** one small pure function (`inboxUserId` in `src/ingest/verify.ts`): if any envelope recipient (`recipients` or `session.recipient`, the fields the domain check reads) has the local part `family`, case-insensitive and exactly that, the family inbox; otherwise the sender's own. The answer is still `200` on success.
+- **`/settings`:** "addresses you send from" shows and edits only the current user's rows; the hint names both `inbox@` and `family@`. Adding an address you already have is a no-op; one that is someone else's is refused with a 400 and "That address already belongs to <name>" (nothing changes). Removing only deletes your own row: posting someone else's address does nothing. Like the name form, the forms carry no user id.
+- **Login address:** when a `users` row is first created (`ensureUser`, so also `syncUsers` at startup and on each logged-in request), their login address is added as their sender in the same transaction, unless it is already in the table (whoever's it is). Only at creation: if they remove it, later syncs do not put it back (they can add it again by hand). People whose row already existed before slice 4 do not get it added (see "Before deploying").
+- **No double delivery handling:** if ForwardEmail sends one webhook per alias for a message to both `inbox@` and `family@`, each webhook is routed on its own recipients; no de-duplication (out of scope).
+- **Before deploying:** copy `data/pipein.db` aside as usual. On first start the migration gives every existing allowed sender to the author (first address in `data/allowed-emails`). Then: each other person adds the addresses they send from on `/settings` (their login address is *not* added for them, because their user row already exists; if one of their addresses was on the old shared list, it now belongs to the author, who removes it first); and add the `family` TXT record at Gandi (see `email-ingestion.md`).
+- **Tests:** a "which inbox" block and `inboxUserId` unit tests in `tests/ingest.test.ts` (asserting through `/inbox` and `/family` as each user), per-user senders in `tests/settings.test.ts`, and the `migrateSenderUsers` block in `tests/migration.test.ts`. `tests/helpers.ts` has `addSenderFor(user, address)`.
 
 ### Views
 
@@ -388,9 +399,9 @@ Existing lists and inbox items all become the author's private ones. [done — s
 ### Slices (each ships with tests)
 
 1. [done] **Users.** Table, allowlist sync, current user available to every route, name on `/settings`, "signed in as" in the sidenav. No other visible change.
-2. [done] **Mine vs family.** Columns + migration, nav/dropdown filtering, family lists, list switch, capture toggle, move button, family inbox section on `/family`. Interim: ingested email goes to the first allowlisted user.
+2. [done] **Mine vs family.** Columns + migration, nav/dropdown filtering, family lists, list switch, capture toggle, move button, family inbox section on `/family`. Interim (until slice 4): ingested email went to the first allowlisted user.
 3. [done] **Owners.** `tasks.owner_id`, owner on process/edit pages, the rest of `/family`, `/me`, `/due` filtering.
-4. [TBD] **Email.** `family@` routing, senders per user, DNS record, runbook update. Replaces slice 2's interim rule (all email → first allowlisted user's inbox).
+4. [done] **Email.** `family@` routing, senders per user, DNS record (in the runbook; added by hand), runbook update. Replaced slice 2's interim rule.
 
 ### Later, not designed
 
@@ -412,12 +423,12 @@ Existing lists and inbox items all become the author's private ones. [done — s
 | Tech stack & architecture | [done] | Bun + Hono + SQLite + HTMX, deployed behind Apache at `pipein.mrjon.es`. |
 | Data model (concrete) | [done] | SQL schema above. `position` lives on `tasks` as `REAL`. |
 | Project bootstrap | [done] | `package.json`, `tsconfig.json`, `.gitignore`, schema migration, minimal Hono server on port 16916. |
-| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 340 tests, all green. |
+| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 362 tests, all green. |
 | Email-forward ingest, Phase A | [done] | `POST /ingest/email`, shared-secret auth (header or query), mailparser-shaped JSON, subject on first line of `raw_content`. |
 | Email-forward ingest, Phase B | [done] | ForwardEmail.net MX + webhook TXT record at Gandi; see `email-ingestion.md`. |
 | HTTPS + Google login | [done] | See "Going public". |
 | Email ingest verification | [done] | ForwardEmail source check + allowed senders (`/settings`). |
-| Family mode | [in progress] | Design agreed 2026-12-07; four slices. Slices 1 (users), 2 (mine vs family) and 3 (owners) done; 4 (email) TBD. |
+| Family mode | [done] | Design agreed 2026-12-07; four slices, all done: users, mine vs family, owners, email. The `family` TXT record at Gandi is a manual deploy step. |
 | MVP build | [in progress] | See checklist below. |
 
 ## Open questions

@@ -1,22 +1,35 @@
 # Email ingestion
 
-How forwarding an email to `inbox@pipein.mrjon.es` ends up as a row in
-the pipein inbox. This file is a runbook — if you're staring at it
-six months from now wondering how anything works, start at the top.
+How forwarding an email to `inbox@pipein.mrjon.es` or
+`family@pipein.mrjon.es` ends up as a row in a pipein inbox. This file
+is a runbook — if you're staring at it six months from now wondering
+how anything works, start at the top.
 
 ## What you get
 
-Send (or forward) an email to **`inbox@pipein.mrjon.es`** and within
-seconds it appears as a new item in the pipein inbox at
-`https://pipein.mrjon.es/inbox`. Subject becomes the first line
-(so quick-accept gives a useful task title); sender and body follow.
+Send (or forward) an email to one of two addresses and within seconds
+it appears as a new inbox item. Subject becomes the first line (so
+quick-accept gives a useful task title); sender and body follow.
+
+- **`inbox@pipein.mrjon.es`** → your own inbox (`/inbox`), i.e. the
+  inbox of whoever sent it.
+- **`family@pipein.mrjon.es`** → the family inbox (`/family`), seen by
+  everyone. If a message is addressed to both, it goes to the family
+  inbox only.
+
+pipein knows who sent a message from its From address: each person
+lists the addresses they send from on `/settings` ("addresses you send
+from"). A new user starts with their login address there. Mail from
+an address nobody has listed, from someone no longer on the login
+allowlist (`data/allowed-emails`), or that fails the sender's DMARC
+check is dropped (answered `200`, logged, no inbox item).
 
 ## How it works
 
 ```
 Email client
     │
-    │  send to inbox@pipein.mrjon.es
+    │  send to inbox@ or family@pipein.mrjon.es
     ▼
 Sender's MTA does an MX lookup on pipein.mrjon.es
     │
@@ -24,8 +37,8 @@ Sender's MTA does an MX lookup on pipein.mrjon.es
     ▼
 ForwardEmail.net SMTP servers receive the message
     │
-    │  read the TXT record `forward-email=…` on pipein.mrjon.es
-    │  to learn what to do with mail addressed to `inbox`
+    │  read the TXT records `forward-email=…` on pipein.mrjon.es
+    │  to learn what to do with mail addressed to `inbox` / `family`
     ▼
 The rule says "POST as JSON to <our webhook URL>"
     │
@@ -35,10 +48,14 @@ pipein.mrjon.es/ingest/email?secret=<x>  (https)
     │
     │  src/routes/ingest.tsx
     │   - reads secret from env var or data/ingest-secret
+    │   - checks it came from ForwardEmail, for our domain
+    │   - finds the sender's user (allowed senders + DMARC + login
+    │     allowlist); drops the mail if there isn't one
     │   - parses ForwardEmail's mailparser JSON via src/util/parseEmail.ts
-    │   - INSERTs row into inbox_items with source='email'
+    │   - INSERTs row into inbox_items with source='email': family
+    │     inbox if sent to family@, else the sender's own inbox
     ▼
-Item visible at /inbox, ready to accept-quickly into a list
+Item visible at /family or the sender's /inbox, ready to accept-quickly
 ```
 
 ## One-time setup (already done — for reference / rebuilding)
@@ -65,14 +82,17 @@ nothing on the apex changes.
 | MX   | `pipein` | 1800 | `10 mx2.forwardemail.net.`                   |
 | TXT  | `pipein` | 1800 | `forward-email-site-verification=…`          |
 | TXT  | `pipein` | 1800 | `forward-email=inbox:<webhook-url>`          |
+| TXT  | `pipein` | 1800 | `forward-email=family:<webhook-url>`         |
 
 Notes:
 - The two MX records have the same priority (`10`); sender MTAs pick
   one, fall back to the other if it's down.
 - The verification TXT is given to you by ForwardEmail when you add
   the domain. It's how they confirm you control the domain.
-- The **forwarding rule** TXT is the bit that says "anything addressed
-  to `inbox@pipein.mrjon.es` should be POSTed to this URL." The exact
+- The **forwarding rule** TXTs are the bit that says "anything addressed
+  to `inbox@pipein.mrjon.es` (or `family@…`) should be POSTed to this
+  URL." The two are identical apart from the alias: same webhook URL,
+  same secret. pipein tells them apart by the recipient in the payload. The exact
   syntax came from ForwardEmail's docs; if you ever need to recreate
   it, copy from their dashboard rather than this file. The pattern
   is roughly `forward-email=<local-part>:<destination>` where the
@@ -88,7 +108,8 @@ Notes:
   you ever drop back to free, encrypted aliases break and email
   capture stops silently. Disable Enhanced Privacy / encrypted
   aliases in the FE domain settings, then keep your plain
-  `forward-email=inbox:<url>` records as DNS source-of-truth.
+  `forward-email=inbox:<url>` and `forward-email=family:<url>` records
+  as DNS source-of-truth.
 
 ### 3. Webhook URL
 
@@ -133,14 +154,16 @@ curl -s -o /dev/null -w "%{http_code}\n" \
 # Expect: 201
 ```
 
-Then send a real email from any account to `inbox@pipein.mrjon.es`
-and refresh `/inbox`. If it doesn't show up within ~30 seconds:
+Then send a real email to `inbox@pipein.mrjon.es` from one of the
+addresses on your `/settings` list and refresh `/inbox` (or send to
+`family@…` and refresh `/family`). If it doesn't show up within ~30 seconds:
 
 - Check the sending account's outbox/sent folder — did it actually go?
 - Check pipein's server logs (`journalctl --user -u pipein`) for
-  any 401/400/503 from /ingest/email.
-- Re-verify the TXT record by `dig +short txt pipein.mrjon.es` — the
-  rule should be present and exactly match what ForwardEmail expects.
+  any 401/400/503 from /ingest/email, or a `dropped:` line (see
+  "Diagnose missed mail" below).
+- Re-verify the TXT records by `dig +short txt pipein.mrjon.es` — both
+  rules should be present and exactly match what ForwardEmail expects.
 - ForwardEmail retries on non-200 for several days; transient outages
   recover automatically once the server's healthy again.
 
@@ -160,8 +183,9 @@ Need to change the secret in **two** places (atomically-ish):
    chmod 600 data/ingest-secret
    ```
    No server restart needed — the file is read on every request.
-3. **Update the DNS TXT record** at Gandi to use the new secret in
-   the webhook URL. (`forward-email=inbox:http://…?secret=<new>`).
+3. **Update both DNS TXT rules** at Gandi to use the new secret in
+   the webhook URL (`forward-email=inbox:https://…?secret=<new>` and
+   `forward-email=family:https://…?secret=<new>`).
    DNS changes propagate within minutes typically; ForwardEmail will
    re-read the rule on the next inbound message.
 
@@ -179,8 +203,9 @@ behavior makes this overkill.
 
 ### Change the webhook URL (e.g. when TLS lands)
 
-1. Update the TXT record at Gandi with the new URL
-   (e.g. `forward-email=inbox:https://pipein.mrjon.es/ingest/email?secret=…`).
+1. Update both TXT rules at Gandi with the new URL
+   (e.g. `forward-email=inbox:https://pipein.mrjon.es/ingest/email?secret=…`,
+   and the same with `family` in place of `inbox`).
 2. No server-side change needed — the receiver doesn't care about
    the URL it's hit at, only that the secret matches.
 
@@ -190,17 +215,25 @@ Order of suspicion:
 
 1. **DNS:** `dig +short mx pipein.mrjon.es` should return both
    `mx1.forwardemail.net.` and `mx2.forwardemail.net.`.
-   `dig +short txt pipein.mrjon.es` should include the rule.
+   `dig +short txt pipein.mrjon.es` should include both rules
+   (`inbox` and `family`).
 2. **Server reachability:** `curl https://pipein.mrjon.es/health`
    from another machine. If the server's down, ForwardEmail retries
    for days but the inbox sees nothing in the meantime.
 3. **Auth:** server logs returning `401` mean the secret in the TXT
    record doesn't match `data/ingest-secret`. (After a rotation gone
    wrong, this is the prime suspect.)
-4. **Validation:** `400` means the JSON didn't have a recognizable
+4. **Dropped:** a log line `[ingest/email] dropped: <address> - <reason>`
+   means the mail arrived but wasn't accepted. `sender not allowed`:
+   the From address isn't on anyone's list on `/settings` (the sender
+   adds it there). `sender's user is not on the login allowlist`: the
+   address belongs to someone taken off `data/allowed-emails`.
+   `dmarc=…` / `dmarc domain mismatch`: the sender's DMARC check
+   failed (forged or badly configured From).
+5. **Validation:** `400` means the JSON didn't have a recognizable
    sender. ForwardEmail's payload shape can change; if this happens,
    the parser in `src/util/parseEmail.ts` likely needs an update.
-5. **Status code 200, *not* 201.** ForwardEmail strictly treats any
+6. **Status code 200, *not* 201.** ForwardEmail strictly treats any
    non-200 response as an error (their docs: *"non-200 responses are
    stored in error logs"*). If our endpoint ever returns `201
    Created` (HTTP-semantically correct for an insert) FE bounces the
@@ -214,6 +247,8 @@ Order of suspicion:
 | Concern               | Path                              |
 | --------------------- | --------------------------------- |
 | Endpoint handler      | `src/routes/ingest.tsx`           |
+| Checks, which inbox   | `src/ingest/verify.ts`            |
+| Allowed senders       | `src/db/senders.ts`, `/settings`  |
 | JSON → blob parser    | `src/util/parseEmail.ts`          |
 | Inbox-item insert     | `src/db/inbox.ts` `createInboxItem` |
 | Integration tests     | `tests/ingest.test.ts`            |

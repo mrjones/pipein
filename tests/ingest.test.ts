@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { app } from "../server.ts";
 import { listInboxItems } from "../src/db/inbox.ts";
-import { addAllowedSender } from "../src/db/senders.ts";
 import { userByEmail } from "../src/db/users.ts";
+import { inboxUserId } from "../src/ingest/verify.ts";
 import {
+  addSenderFor,
   FE_IP,
   FLAKY_IP,
   OWNER,
@@ -17,10 +18,14 @@ import {
 
 const SECRET = "test-ingest-secret"; // matches tests/setup.ts
 
+// alice@ and x@ are the owner's senders, pat@ the partner's.
+const PARTNER_SENDER = "pat@example.net";
+
 beforeEach(() => {
   resetDb();
-  addAllowedSender("alice@example.com");
-  addAllowedSender("x@y.com");
+  addSenderFor(OWNER, "alice@example.com");
+  addSenderFor(OWNER, "x@y.com");
+  addSenderFor(PARTNER, PARTNER_SENDER);
 });
 
 // What ForwardEmail adds around the mailparser fields: the envelope
@@ -361,9 +366,8 @@ describe("sender check (Layer B)", () => {
   });
 });
 
-// Interim rule until slice 4 gives each allowed sender a user: every
-// ingested email goes to the first allowlisted user's private inbox.
-describe("which inbox an email lands in (interim)", () => {
+// family@ goes to the family inbox; anything else to the sender's own.
+describe("which inbox an email lands in", () => {
   async function withAllowlist(emails: string, fn: () => Promise<void>) {
     const saved = process.env.PIPEIN_ALLOWED_EMAILS;
     process.env.PIPEIN_ALLOWED_EMAILS = emails;
@@ -374,33 +378,131 @@ describe("which inbox an email lands in (interim)", () => {
     }
   }
 
-  test("goes to the first allowlisted user's private inbox", async () => {
-    // No one has logged in yet: ingest creates the user row itself.
-    expect(userByEmail(OWNER)).toBeNull();
-    expect((await postEmail(samplePayload)).status).toBe(200);
+  // Mail from `sender`, with `to` as the envelope recipients.
+  function mail(sender: string, to: string[], subject: string) {
+    return {
+      from: { value: [{ address: sender }], text: sender },
+      text: "body",
+      headerLines: [{ key: "subject", line: `Subject: ${subject}` }],
+      recipients: to,
+      session: { recipient: to[0] },
+    };
+  }
+
+  const INBOX = "inbox@pipein.test";
+  const FAMILY = "family@pipein.test";
+
+  async function seenBy(email: string, path: string, text: string) {
+    return (await getTextAs(email, path)).includes(text);
+  }
+
+  test("mail from the owner's address to inbox@ lands in the owner's inbox only", async () => {
+    const res = await postEmail(mail("alice@example.com", [INBOX], "Owner thing"));
+    expect(res.status).toBe(200);
     const [item] = listInboxItems("unprocessed");
     expect(item!.user_id).toBe(userByEmail(OWNER)!.id);
-    expect(await getTextAs(OWNER, "/inbox")).toContain("Plan birthday party");
-    expect(await getTextAs(PARTNER, "/inbox")).not.toContain(
-      "Plan birthday party",
-    );
-    expect(await getTextAs(PARTNER, "/family")).not.toContain(
-      "Plan birthday party",
-    );
+    expect(await seenBy(OWNER, "/inbox", "Owner thing")).toBe(true);
+    expect(await seenBy(PARTNER, "/inbox", "Owner thing")).toBe(false);
+    expect(await seenBy(OWNER, "/family", "Owner thing")).toBe(false);
+    expect(await seenBy(PARTNER, "/family", "Owner thing")).toBe(false);
   });
 
-  test("follows the allowlist order, not who sent it", async () => {
-    await withAllowlist(`${PARTNER},${OWNER}`, async () => {
-      expect((await postEmail(samplePayload)).status).toBe(200);
-    });
+  test("mail from the partner's address lands in the partner's inbox", async () => {
+    const res = await postEmail(mail(PARTNER_SENDER, [INBOX], "Partner thing"));
+    expect(res.status).toBe(200);
     const [item] = listInboxItems("unprocessed");
     expect(item!.user_id).toBe(userByEmail(PARTNER)!.id);
+    expect(await seenBy(PARTNER, "/inbox", "Partner thing")).toBe(true);
+    expect(await seenBy(OWNER, "/inbox", "Partner thing")).toBe(false);
+    expect(await seenBy(PARTNER, "/family", "Partner thing")).toBe(false);
   });
 
-  test("with no login allowlist, nothing is stored and ForwardEmail retries", async () => {
-    await withAllowlist("", async () => {
-      expect((await postEmail(samplePayload)).status).toBe(503);
+  test("a new user's login address works as a sender from the start", async () => {
+    const res = await postEmail(mail(PARTNER, [INBOX], "From my login"));
+    expect(res.status).toBe(200);
+    expect(await seenBy(PARTNER, "/inbox", "From my login")).toBe(true);
+  });
+
+  test("mail to family@ lands in the family inbox, for everyone", async () => {
+    const res = await postEmail(mail(PARTNER_SENDER, [FAMILY], "Family thing"));
+    expect(res.status).toBe(200);
+    const [item] = listInboxItems("unprocessed");
+    expect(item!.user_id).toBeNull();
+    for (const who of [OWNER, PARTNER]) {
+      expect(await seenBy(who, "/family", "Family thing")).toBe(true);
+      expect(await seenBy(who, "/inbox", "Family thing")).toBe(false);
+    }
+  });
+
+  test("addressed to both family@ and inbox@, it's one family item", async () => {
+    const res = await postEmail(mail("alice@example.com", [INBOX, FAMILY], "Both"));
+    expect(res.status).toBe(200);
+    const items = listInboxItems("unprocessed");
+    expect(items).toHaveLength(1);
+    expect(items[0]!.user_id).toBeNull();
+    expect(await seenBy(OWNER, "/inbox", "Both")).toBe(false);
+  });
+
+  test("the family address is case-insensitive", async () => {
+    await postEmail(mail("alice@example.com", ["FAMILY@Pipein.Test"], "Shouty"));
+    expect(listInboxItems("unprocessed")[0]!.user_id).toBeNull();
+    expect(await seenBy(PARTNER, "/family", "Shouty")).toBe(true);
+  });
+
+  test("family@ only in the session recipient still counts", async () => {
+    await postEmail({
+      ...mail("alice@example.com", [INBOX], "Session only"),
+      session: { recipient: FAMILY },
+    });
+    expect(listInboxItems("unprocessed")[0]!.user_id).toBeNull();
+  });
+
+  test("a sender whose person is off the login allowlist is dropped", async () => {
+    await withAllowlist(OWNER, async () => {
+      const res = await postEmail(mail(PARTNER_SENDER, [FAMILY], "Cut off"));
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { dropped?: boolean }).dropped).toBe(true);
     });
     expect(listInboxItems("unprocessed")).toHaveLength(0);
+    // The owner's mail still goes through.
+    await withAllowlist(OWNER, async () => {
+      await postEmail(mail("alice@example.com", [INBOX], "Still fine"));
+    });
+    expect(listInboxItems("unprocessed")).toHaveLength(1);
+  });
+
+  test("a sender that's nobody's is dropped", async () => {
+    const res = await postEmail(mail("stranger@example.com", [FAMILY], "Who?"));
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { dropped?: boolean }).dropped).toBe(true);
+    expect(listInboxItems("unprocessed")).toHaveLength(0);
+  });
+});
+
+describe("inboxUserId", () => {
+  const SENDER_ID = 7;
+
+  test("is the sender's own inbox unless family@ is a recipient", () => {
+    expect(inboxUserId({ recipients: ["inbox@pipein.test"] }, SENDER_ID)).toBe(
+      SENDER_ID,
+    );
+    expect(inboxUserId({ recipients: ["family@pipein.test"] }, SENDER_ID)).toBe(
+      null,
+    );
+    expect(
+      inboxUserId(
+        { recipients: ["inbox@pipein.test", " Family@pipein.test "] },
+        SENDER_ID,
+      ),
+    ).toBe(null);
+    expect(
+      inboxUserId({ session: { recipient: "family@pipein.test" } }, SENDER_ID),
+    ).toBe(null);
+  });
+
+  test("only an exact family local part counts", () => {
+    for (const r of ["families@pipein.test", "notfamily@pipein.test"]) {
+      expect(inboxUserId({ recipients: [r] }, SENDER_ID)).toBe(SENDER_ID);
+    }
   });
 });

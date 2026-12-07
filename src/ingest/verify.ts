@@ -1,6 +1,7 @@
 import { promises as dnsPromises } from "node:dns";
-import { publicUrl } from "../auth/config.ts";
-import { isAllowedSender } from "../db/senders.ts";
+import { allowedEmails, publicUrl } from "../auth/config.ts";
+import { senderUser } from "../db/senders.ts";
+import type { UserRow } from "../db/users.ts";
 import type { EmailPayload } from "../util/parseEmail.ts";
 
 // Checks that an /ingest/email request is real mail from an allowed sender.
@@ -100,18 +101,36 @@ export function inboxDomain(): string {
 
 // ForwardEmail fills `recipients` / `session.recipient` from the SMTP
 // envelope, so someone pointing their own domain at our webhook fails here.
-export function recipientsOk(payload: EmailPayload, domain: string): boolean {
-  const all = [...(payload.recipients ?? []), payload.session?.recipient ?? ""]
+function envelopeRecipients(payload: EmailPayload): string[] {
+  return [...(payload.recipients ?? []), payload.session?.recipient ?? ""]
     .map((r) => r.trim().toLowerCase())
     .filter((r) => r.length > 0);
+}
+
+export function recipientsOk(payload: EmailPayload, domain: string): boolean {
+  const all = envelopeRecipients(payload);
   return all.length > 0 && all.every((r) => r.endsWith(`@${domain}`));
 }
 
+// Which inbox an accepted email goes to, as an inbox_items.user_id: null
+// (the family inbox) if any recipient is family@, otherwise the sender's
+// own. So mail to both family@ and inbox@ is one family item.
+export function inboxUserId(
+  payload: EmailPayload,
+  senderId: number,
+): number | null {
+  const toFamily = envelopeRecipients(payload).some(
+    (r) => r.slice(0, r.lastIndexOf("@")) === "family",
+  );
+  return toFamily ? null : senderId;
+}
+
 export type SenderCheck =
-  | { ok: true; sender: string }
+  | { ok: true; sender: string; user: UserRow }
   | { ok: false; sender: string | null; reason: string };
 
-// The From address must be allowed, and DMARC must have passed for its
+// The From address must be someone's allowed sender, that someone must
+// still be on the login allowlist, and DMARC must have passed for its
 // domain (SPF or DKIM aligned with the From domain), so a forged From fails.
 export function checkSender(payload: EmailPayload): SenderCheck {
   const sender = payload.from?.value?.[0]?.address?.trim().toLowerCase();
@@ -124,8 +143,17 @@ export function checkSender(payload: EmailPayload): SenderCheck {
   if (dmarc.header?.from?.toLowerCase() !== domain) {
     return { ok: false, sender, reason: "dmarc domain mismatch" };
   }
-  if (!isAllowedSender(sender)) {
+  const user = senderUser(sender);
+  if (!user) {
     return { ok: false, sender, reason: "sender not allowed" };
   }
-  return { ok: true, sender };
+  // Taking someone off the login allowlist cuts off their email too.
+  if (!allowedEmails().has(user.email)) {
+    return {
+      ok: false,
+      sender,
+      reason: "sender's user is not on the login allowlist",
+    };
+  }
+  return { ok: true, sender, user };
 }

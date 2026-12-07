@@ -60,5 +60,9 @@ CREATE INDEX IF NOT EXISTS idx_inbox_status ON inbox_items(status, created_at);
 -- PLAN.md). Edited on /settings. Addresses are stored lowercased.
 CREATE TABLE IF NOT EXISTS allowed_senders (
   email       TEXT PRIMARY KEY,
-  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  -- Whose address it is: mail from it lands in their inbox (or the family
+  -- inbox, if sent to family@). Added to older databases by
+  -- migrateSenderUsers (src/db/migrations.ts).
+  user_id     INTEGER REFERENCES users(id)
 );

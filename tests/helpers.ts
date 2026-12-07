@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import { db } from "../src/db/index.ts";
 import { startSession } from "../src/auth/session.ts";
+import { addAllowedSender } from "../src/db/senders.ts";
+import { ensureUser } from "../src/db/users.ts";
 import { type Resolver, setResolverForTests } from "../src/ingest/verify.ts";
 import { app } from "../server.ts";
 
@@ -17,6 +19,13 @@ export function resetDb(): void {
   db.exec(
     "DELETE FROM sqlite_sequence WHERE name IN ('tasks','inbox_items','lists','users');",
   );
+}
+
+// Makes `address` one of `userEmail`'s email senders, creating the user if
+// needed (which also adds their login address, as in production).
+export function addSenderFor(userEmail: string, address: string): void {
+  const added = addAllowedSender(ensureUser(userEmail).id, address);
+  if (!added.ok) throw new Error(`can't add sender ${address}: ${added.reason}`);
 }
 
 // Mints a session cookie through the same code the login callback uses, and

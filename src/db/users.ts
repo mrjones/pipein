@@ -1,5 +1,6 @@
 import { db } from "./index.ts";
 import { defaultName } from "./names.ts";
+import { addAllowedSender } from "./senders.ts";
 
 export interface UserRow {
   id: number;
@@ -39,16 +40,22 @@ export function userByEmail(email: string): UserRow | null {
 }
 
 // Returns the user for this address, creating it (with the default name) if
-// there isn't one yet.
+// there isn't one yet. A new user's login address also becomes one of their
+// email senders, unless it's already someone's. Only at creation: if they
+// remove it later, it stays removed.
 export function ensureUser(email: string): UserRow {
   const existing = userByEmail(email);
   if (existing) return existing;
   const lower = email.toLowerCase();
-  db.query("INSERT OR IGNORE INTO users (email, name) VALUES (?, ?)").run(
-    lower,
-    defaultName(lower),
-  );
-  return userByEmail(lower)!;
+  const create = db.transaction(() => {
+    const { changes } = db
+      .query("INSERT OR IGNORE INTO users (email, name) VALUES (?, ?)")
+      .run(lower, defaultName(lower));
+    const user = userByEmail(lower)!;
+    if (changes > 0) addAllowedSender(user.id, lower);
+    return user;
+  });
+  return create();
 }
 
 // Makes sure every allowlisted address has a row, so a person can be given

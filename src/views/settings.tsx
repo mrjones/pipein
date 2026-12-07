@@ -7,9 +7,17 @@ export const SettingsPage: FC<{
   user: UserRow;
   senders: AllowedSenderRow[];
   inboxAddress: string;
+  familyAddress: string;
   nameError?: string;
   sendersError?: string;
-}> = ({ user, senders, inboxAddress, nameError, sendersError }) => (
+}> = ({
+  user,
+  senders,
+  inboxAddress,
+  familyAddress,
+  nameError,
+  sendersError,
+}) => (
   <Layout title="settings" activePath="/settings" user={user}>
     <h1>settings</h1>
     <section class="settings-name">
@@ -32,15 +40,16 @@ export const SettingsPage: FC<{
       {nameError && <p class="warning">{nameError}</p>}
     </section>
     <section class="settings-senders">
-      <h2>allowed email senders</h2>
+      <h2>addresses you send from</h2>
       <p class="hint">
-        Email to <code>{inboxAddress}</code> becomes an inbox item only if
-        it's from one of these addresses and passes the sender's DMARC check.
-        Anything else is dropped.
+        Email you send from one of these addresses to{" "}
+        <code>{inboxAddress}</code> lands in your inbox; to{" "}
+        <code>{familyAddress}</code>, in the family inbox. It must pass the
+        sender's DMARC check. Email from anywhere else is dropped.
       </p>
       {senders.length === 0 && (
         <p class="warning">
-          No senders allowed: all incoming email is being dropped.
+          No addresses: email you send to pipein is being dropped.
         </p>
       )}
       <ul class="senders">

@@ -61,8 +61,7 @@ export function allowedEmails(): Set<string> {
 }
 
 // The first address in the login allowlist: the author. Existing data went
-// to this person when family mode arrived, and (until senders belong to
-// users) so does ingested email.
+// to this person when family mode arrived (see src/db/migrations.ts).
 export function firstAllowedEmail(): string | null {
   const [first] = allowedEmails();
   return first ?? null;

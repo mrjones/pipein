@@ -1,10 +1,23 @@
 -- Schema for pipein. Idempotent: safe to run on every startup.
 
+-- People who can log in (see "Family mode" in PLAN.md). Rows come from the
+-- login allowlist and are never deleted when someone is removed from it.
+-- Emails are stored lowercased.
+CREATE TABLE IF NOT EXISTS users (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  email       TEXT    NOT NULL UNIQUE,
+  name        TEXT    NOT NULL,
+  created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS lists (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   name        TEXT    NOT NULL,
   position    REAL    NOT NULL DEFAULT 0,
-  created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+  created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+  -- Whose list it is; empty means family. Added to older databases by
+  -- migrateMineVsFamily (src/db/migrations.ts).
+  user_id     INTEGER REFERENCES users(id)
 );
 -- idx_lists_position is created in src/db/index.ts after the position
 -- migration runs, since pre-position dev DBs don't yet have the column.
@@ -16,7 +29,9 @@ CREATE TABLE IF NOT EXISTS inbox_items (
   status       TEXT    NOT NULL CHECK (status IN ('unprocessed','processed'))
                        DEFAULT 'unprocessed',
   created_at   TEXT    NOT NULL DEFAULT (datetime('now')),
-  processed_at TEXT
+  processed_at TEXT,
+  -- Whose inbox it's in; empty means the family inbox. Same migration.
+  user_id      INTEGER REFERENCES users(id)
 );
 
 CREATE TABLE IF NOT EXISTS tasks (
@@ -42,14 +57,4 @@ CREATE INDEX IF NOT EXISTS idx_inbox_status ON inbox_items(status, created_at);
 CREATE TABLE IF NOT EXISTS allowed_senders (
   email       TEXT PRIMARY KEY,
   created_at  TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
--- People who can log in (see "Family mode" in PLAN.md). Rows come from the
--- login allowlist and are never deleted when someone is removed from it.
--- Emails are stored lowercased.
-CREATE TABLE IF NOT EXISTS users (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  email       TEXT    NOT NULL UNIQUE,
-  name        TEXT    NOT NULL,
-  created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );

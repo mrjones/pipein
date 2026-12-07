@@ -1,29 +1,38 @@
+import type { Context } from "hono";
 import { Hono } from "hono";
 import {
-  allLists,
   createList,
   deleteList,
   getList,
   renameList,
   reorderLists,
+  setListOwner,
 } from "../db/lists.ts";
+import { visibleLists } from "../db/visible.ts";
 import { ListsFragment, ManageListsPage } from "../views/lists.tsx";
 
 export const listsRouter = new Hono();
 
+function fragment(c: Context, editingId?: number) {
+  return (
+    <ListsFragment lists={visibleLists(c.get("user"))} editingId={editingId} />
+  );
+}
+
 listsRouter.get("/lists", (c) => {
-  if (c.req.query("fragment") === "1") {
-    return c.html(<ListsFragment lists={allLists()} />);
-  }
-  return c.html(<ManageListsPage user={c.get("user")} lists={allLists()} />);
+  if (c.req.query("fragment") === "1") return c.html(fragment(c));
+  const user = c.get("user");
+  return c.html(<ManageListsPage user={user} lists={visibleLists(user)} />);
 });
 
+// `family=1` makes a family list; otherwise it's the creator's.
 listsRouter.post("/lists", async (c) => {
   const form = await c.req.formData();
   const name = String(form.get("name") ?? "").trim();
   if (name.length === 0) return c.text("name required", 400);
-  createList(name);
-  return c.html(<ListsFragment lists={allLists()} />);
+  const family = String(form.get("family") ?? "") === "1";
+  createList(name, family ? null : c.get("user").id);
+  return c.html(fragment(c));
 });
 
 listsRouter.post("/lists/order", async (c) => {
@@ -41,7 +50,7 @@ listsRouter.get("/lists/:id/edit", (c) => {
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id)) return c.text("bad id", 400);
   if (!getList(id)) return c.text("not found", 404);
-  return c.html(<ListsFragment lists={allLists()} editingId={id} />);
+  return c.html(fragment(c, id));
 });
 
 listsRouter.post("/lists/:id/rename", async (c) => {
@@ -52,12 +61,27 @@ listsRouter.post("/lists/:id/rename", async (c) => {
   const name = String(form.get("name") ?? "").trim();
   if (name.length === 0) return c.text("name required", 400);
   renameList(id, name);
-  return c.html(<ListsFragment lists={allLists()} />);
+  return c.html(fragment(c));
+});
+
+// Switches a list between family (`to=family`) and the current user's own
+// (`to=mine`). It moves to the end of its new group.
+listsRouter.post("/lists/:id/move", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return c.text("bad id", 400);
+  const list = getList(id);
+  if (!list) return c.text("not found", 404);
+  const form = await c.req.formData();
+  const to = String(form.get("to") ?? "");
+  if (to !== "mine" && to !== "family") return c.text("bad to", 400);
+  const userId = to === "family" ? null : c.get("user").id;
+  if (list.user_id !== userId) setListOwner(id, userId);
+  return c.html(fragment(c));
 });
 
 listsRouter.post("/lists/:id/delete", (c) => {
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id)) return c.text("bad id", 400);
   deleteList(id);
-  return c.html(<ListsFragment lists={allLists()} />);
+  return c.html(fragment(c));
 });

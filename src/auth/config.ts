@@ -60,6 +60,14 @@ export function allowedEmails(): Set<string> {
   );
 }
 
+// The first address in the login allowlist: the author. Existing data went
+// to this person when family mode arrived, and (until senders belong to
+// users) so does ingested email.
+export function firstAllowedEmail(): string | null {
+  const [first] = allowedEmails();
+  return first ?? null;
+}
+
 // Signing key for session cookies. Generated on first use if there is no
 // env var and no file, so a fresh checkout needs no manual step for it.
 export function sessionSecret(): string {

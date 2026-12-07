@@ -127,7 +127,12 @@ export const ListPage: FC<{
   hasSnoozed,
   today,
 }) => (
-  <Layout title={list.name} activePath={`/lists/${list.id}`} user={user}>
+  <Layout
+    title={list.name}
+    activePath={`/lists/${list.id}`}
+    user={user}
+    captureTo={list.user_id === null ? "family" : "mine"}
+  >
     <h1>{list.name}</h1>
     <form
       class="inline"

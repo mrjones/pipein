@@ -3,7 +3,6 @@ import { Hono } from "hono";
 import { getInboxItem } from "../db/inbox.ts";
 import { getList } from "../db/lists.ts";
 import {
-  activeTasksWithDueDate,
   createTask,
   deleteTask,
   getTask,
@@ -14,6 +13,7 @@ import {
   toggleDone,
   updateTask,
 } from "../db/tasks.ts";
+import { visibleDueTasks } from "../db/visible.ts";
 import {
   DuePage,
   EditTaskPage,
@@ -77,10 +77,11 @@ function renderTasksFragment(
 
 tasksRouter.get("/due", (c) => {
   const today = todayIso();
+  const user = c.get("user");
   return c.html(
     <DuePage
-      user={c.get("user")}
-      tasks={activeTasksWithDueDate(today)}
+      user={user}
+      tasks={visibleDueTasks(user, today)}
       today={today}
     />,
   );

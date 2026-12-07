@@ -1,4 +1,5 @@
 import { db } from "./index.ts";
+import { defaultName } from "./names.ts";
 
 export interface UserRow {
   id: number;
@@ -7,12 +8,7 @@ export interface UserRow {
   created_at: string;
 }
 
-export const MAX_NAME_LENGTH = 40;
-
-// "alice@example.com" → "alice".
-export function defaultName(email: string): string {
-  return email.split("@", 1)[0]!.slice(0, MAX_NAME_LENGTH) || email;
-}
+export { defaultName, MAX_NAME_LENGTH } from "./names.ts";
 
 export function allUsers(): UserRow[] {
   return db

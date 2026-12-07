@@ -153,36 +153,9 @@ export function createTask(
     )!;
 }
 
+// A task plus its list's name, for /due. The query lives in visible.ts.
 export interface DueTaskRow extends TaskRow {
   list_name: string;
-}
-
-export function nextDueDate(today: string): string | null {
-  const row = db
-    .query<{ next_due: string | null }, [string]>(
-      `SELECT MIN(due_date) AS next_due FROM tasks
-       WHERE done = 0
-         AND due_date IS NOT NULL
-         AND (snooze_until IS NULL OR snooze_until <= ?)`,
-    )
-    .get(today);
-  return row?.next_due ?? null;
-}
-
-export function activeTasksWithDueDate(today: string): DueTaskRow[] {
-  return db
-    .query<DueTaskRow, [string]>(
-      `SELECT t.id, t.list_id, t.title, t.description, t.due_date,
-              t.done, t.done_at, t.position, t.origin_inbox_id, t.created_at,
-              t.snooze_until, l.name AS list_name
-       FROM tasks t
-       JOIN lists l ON l.id = t.list_id
-       WHERE t.done = 0
-         AND t.due_date IS NOT NULL
-         AND (t.snooze_until IS NULL OR t.snooze_until <= ?)
-       ORDER BY t.due_date ASC, t.position ASC, t.id ASC`,
-    )
-    .all(today);
 }
 
 export function toggleDone(id: number): void {

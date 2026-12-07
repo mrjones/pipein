@@ -55,6 +55,60 @@ form.capture.global textarea:focus {
 }
 form.capture.global button { align-self: stretch; }
 
+/* "mine | family" toggle: radios drawn as a two-segment control. The inputs
+   stay in the form (Enter submits them) but are visually hidden. */
+fieldset.capture-to {
+  display: inline-flex;
+  align-items: stretch;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+fieldset.capture-to legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+fieldset.capture-to label { display: flex; }
+fieldset.capture-to input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+}
+fieldset.capture-to span {
+  display: flex;
+  align-items: center;
+  padding: 0 0.6rem;
+  border: 1px solid var(--border);
+  background: white;
+  color: var(--muted);
+  font-size: 0.85rem;
+  cursor: pointer;
+  user-select: none;
+}
+fieldset.capture-to label:first-of-type span { border-radius: 4px 0 0 4px; }
+fieldset.capture-to label:last-of-type span {
+  border-radius: 0 4px 4px 0;
+  border-left: 0;
+}
+fieldset.capture-to input:checked + span {
+  background: #ecf2fa;
+  color: var(--accent);
+  border-color: var(--accent);
+}
+fieldset.capture-to label:last-of-type input:checked + span {
+  border-left: 1px solid var(--accent);
+  margin-left: -1px;
+}
+fieldset.capture-to input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 nav.topbar {
   display: flex;
   align-items: center;
@@ -166,6 +220,14 @@ aside.sidenav ul.nav-lists li.nav-item a {
   text-decoration: none;
   color: inherit;
   display: block;
+}
+aside.sidenav .nav-label {
+  margin: 0.6rem 0 0.2rem;
+  padding: 0 0.6rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
 }
 aside.sidenav ul.nav-lists li.nav-empty {
   padding: 0.4rem 0.6rem;
@@ -839,3 +901,28 @@ ul.senders li {
   border-bottom: 1px solid #eee;
 }
 ul.senders form.inline { margin: 0; }
+
+/* ---------- Family mode ---------- */
+
+form.inline label.family-option {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+
+ul.inbox .row-actions form.move-form { display: inline; margin: 0; }
+ul.inbox .row-actions form.move-form button,
+div.item-actions form.move-form button {
+  color: var(--muted);
+}
+
+div.item-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 1.5rem 0 0;
+}
+div.item-actions form { margin: 0; }

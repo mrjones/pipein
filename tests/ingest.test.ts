@@ -2,12 +2,16 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { app } from "../server.ts";
 import { listInboxItems } from "../src/db/inbox.ts";
 import { addAllowedSender } from "../src/db/senders.ts";
+import { userByEmail } from "../src/db/users.ts";
 import {
   FE_IP,
   FLAKY_IP,
+  OWNER,
+  PARTNER,
   SPOOF_IP,
   STRANGER_IP,
   get,
+  getTextAs,
   resetDb,
 } from "./helpers.ts";
 
@@ -353,6 +357,50 @@ describe("sender check (Layer B)", () => {
     resetDb();
     const res = await postEmail(samplePayload);
     expect(res.status).toBe(200);
+    expect(listInboxItems("unprocessed")).toHaveLength(0);
+  });
+});
+
+// Interim rule until slice 4 gives each allowed sender a user: every
+// ingested email goes to the first allowlisted user's private inbox.
+describe("which inbox an email lands in (interim)", () => {
+  async function withAllowlist(emails: string, fn: () => Promise<void>) {
+    const saved = process.env.PIPEIN_ALLOWED_EMAILS;
+    process.env.PIPEIN_ALLOWED_EMAILS = emails;
+    try {
+      await fn();
+    } finally {
+      process.env.PIPEIN_ALLOWED_EMAILS = saved;
+    }
+  }
+
+  test("goes to the first allowlisted user's private inbox", async () => {
+    // No one has logged in yet: ingest creates the user row itself.
+    expect(userByEmail(OWNER)).toBeNull();
+    expect((await postEmail(samplePayload)).status).toBe(200);
+    const [item] = listInboxItems("unprocessed");
+    expect(item!.user_id).toBe(userByEmail(OWNER)!.id);
+    expect(await getTextAs(OWNER, "/inbox")).toContain("Plan birthday party");
+    expect(await getTextAs(PARTNER, "/inbox")).not.toContain(
+      "Plan birthday party",
+    );
+    expect(await getTextAs(PARTNER, "/family")).not.toContain(
+      "Plan birthday party",
+    );
+  });
+
+  test("follows the allowlist order, not who sent it", async () => {
+    await withAllowlist(`${PARTNER},${OWNER}`, async () => {
+      expect((await postEmail(samplePayload)).status).toBe(200);
+    });
+    const [item] = listInboxItems("unprocessed");
+    expect(item!.user_id).toBe(userByEmail(PARTNER)!.id);
+  });
+
+  test("with no login allowlist, nothing is stored and ForwardEmail retries", async () => {
+    await withAllowlist("", async () => {
+      expect((await postEmail(samplePayload)).status).toBe(503);
+    });
     expect(listInboxItems("unprocessed")).toHaveLength(0);
   });
 });

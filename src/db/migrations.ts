@@ -1,0 +1,70 @@
+import type { Database } from "bun:sqlite";
+import { defaultName } from "./names.ts";
+
+// Migrations that need more than a line or two, written against a Database
+// handle so tests can run them on a hand-built legacy database. Must not
+// import anything that imports `db` from index.ts (index.ts runs these).
+
+function hasColumn(db: Database, table: string, column: string): boolean {
+  return (
+    db
+      .query<{ name: string }, [string, string]>(
+        "SELECT name FROM pragma_table_info(?) WHERE name = ?",
+      )
+      .get(table, column) !== null
+  );
+}
+
+function rowCount(db: Database, table: string): number {
+  return (
+    db.query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM ${table}`).get()
+      ?.n ?? 0
+  );
+}
+
+// Family mode, slice 2: lists and inbox items get a nullable user_id (empty
+// means family). Databases from before it hold one person's data, so at the
+// moment each column is added every existing row is given to `ownerEmail`
+// (the first address in the login allowlist), creating that user if needed.
+// Whether the column exists is the "already ran" marker: once it does, an
+// empty user_id is a real family row and is never touched again.
+//
+// Throws, changing nothing, if there are rows to hand out and no owner:
+// better to refuse to start than to quietly make everything family.
+export function migrateMineVsFamily(
+  db: Database,
+  ownerEmail: string | null,
+): void {
+  const run = db.transaction(() => {
+    let ownerId: number | null = null;
+    const owner = (): number => {
+      if (ownerId !== null) return ownerId;
+      if (!ownerEmail) {
+        throw new Error(
+          "migration needs an owner for existing lists and inbox items: " +
+            "put the author's address first in the login allowlist",
+        );
+      }
+      const email = ownerEmail.toLowerCase();
+      db.query("INSERT OR IGNORE INTO users (email, name) VALUES (?, ?)").run(
+        email,
+        defaultName(email),
+      );
+      ownerId = db
+        .query<{ id: number }, [string]>("SELECT id FROM users WHERE email = ?")
+        .get(email)!.id;
+      return ownerId;
+    };
+
+    for (const table of ["lists", "inbox_items"]) {
+      if (hasColumn(db, table, "user_id")) continue;
+      db.exec(
+        `ALTER TABLE ${table} ADD COLUMN user_id INTEGER REFERENCES users(id)`,
+      );
+      if (rowCount(db, table) > 0) {
+        db.query(`UPDATE ${table} SET user_id = ?`).run(owner());
+      }
+    }
+  });
+  run();
+}

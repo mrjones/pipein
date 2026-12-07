@@ -10,36 +10,43 @@ export interface InboxItemRow {
   status: InboxStatus;
   created_at: string;
   processed_at: string | null;
+  // Whose inbox it's in; null means the family inbox.
+  user_id: number | null;
 }
 
+const COLS = "id, source, raw_content, status, created_at, processed_at, user_id";
+
+// `userId` null (the default) puts the item in the family inbox.
 export function createInboxItem(
   source: InboxSource,
   rawContent: string,
+  userId: number | null = null,
 ): InboxItemRow {
   return db
-    .query<InboxItemRow, [string, string]>(
-      `INSERT INTO inbox_items (source, raw_content)
-       VALUES (?, ?)
-       RETURNING id, source, raw_content, status, created_at, processed_at`,
+    .query<InboxItemRow, [string, string, number | null]>(
+      `INSERT INTO inbox_items (source, raw_content, user_id)
+       VALUES (?, ?, ?)
+       RETURNING ${COLS}`,
     )
-    .get(source, rawContent)!;
+    .get(source, rawContent, userId)!;
 }
 
 export function getInboxItem(id: number): InboxItemRow | null {
   return (
     db
       .query<InboxItemRow, [number]>(
-        `SELECT id, source, raw_content, status, created_at, processed_at
-         FROM inbox_items WHERE id = ?`,
+        `SELECT ${COLS} FROM inbox_items WHERE id = ?`,
       )
       .get(id) ?? null
   );
 }
 
+// Every inbox's items, anyone's. Pages and badges use the per-user queries
+// in visible.ts instead.
 export function listInboxItems(status: InboxStatus): InboxItemRow[] {
   return db
     .query<InboxItemRow, [string]>(
-      `SELECT id, source, raw_content, status, created_at, processed_at
+      `SELECT ${COLS}
        FROM inbox_items
        WHERE status = ?
        ORDER BY created_at ASC, id ASC`,
@@ -47,6 +54,7 @@ export function listInboxItems(status: InboxStatus): InboxItemRow[] {
     .all(status);
 }
 
+// Unprocessed items across every inbox. See listInboxItems.
 export function unprocessedCount(): number {
   const row = db
     .query<{ n: number }, []>(
@@ -64,3 +72,9 @@ export function markProcessed(id: number): void {
   ).run(id);
 }
 
+// Moves an item to someone's inbox (or the family's, with null).
+export function setInboxItemOwner(id: number, userId: number | null): void {
+  db.query<unknown, [number | null, number]>(
+    "UPDATE inbox_items SET user_id = ? WHERE id = ?",
+  ).run(userId, id);
+}

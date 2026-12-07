@@ -2,7 +2,9 @@ import { timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Hono } from "hono";
 import { getConnInfo } from "hono/bun";
+import { firstAllowedEmail } from "../auth/config.ts";
 import { createInboxItem } from "../db/inbox.ts";
+import { ensureUser } from "../db/users.ts";
 import {
   checkForwardEmailSource,
   checkSender,
@@ -121,7 +123,16 @@ ingestRouter.post("/ingest/email", async (c) => {
   const raw = formatEmailRaw(payload);
   if (raw.trim().length === 0) return c.text("empty payload", 400);
 
-  const item = createInboxItem("email", raw);
+  // INTERIM (family mode, until slice 4 gives each allowed sender a user):
+  // every ingested email goes to the private inbox of the first allowlisted
+  // address, whoever sent it. Slice 4 replaces this with the sender's own
+  // inbox, and family@ with the family inbox.
+  const ownerEmail = firstAllowedEmail();
+  if (!ownerEmail) {
+    console.log("[ingest/email] no login allowlist: nobody to deliver to");
+    return c.text("ingest not configured", 503);
+  }
+  const item = createInboxItem("email", raw, ensureUser(ownerEmail).id);
   // Return 200 (not 201). ForwardEmail's webhook delivery treats *anything*
   // other than 200 as an error and may retry or bounce, even though 201
   // Created is HTTP-semantically correct for an insert.

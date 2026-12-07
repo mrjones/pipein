@@ -8,6 +8,8 @@ import { app } from "../server.ts";
 export const OWNER = "owner@example.com";
 export const PARTNER = "partner@example.com";
 
+// Order matters with foreign keys on: lists and inbox items point at users,
+// so users go last.
 export function resetDb(): void {
   db.exec(
     "DELETE FROM tasks; DELETE FROM inbox_items; DELETE FROM lists; DELETE FROM allowed_senders; DELETE FROM users;",

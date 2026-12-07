@@ -1,11 +1,19 @@
 import type { FC, PropsWithChildren } from "hono/jsx";
-import { unprocessedCount } from "../db/inbox.ts";
-import { allLists } from "../db/lists.ts";
-import { nextDueDate } from "../db/tasks.ts";
+import type { ListRow } from "../db/lists.ts";
 import type { UserRow } from "../db/users.ts";
+import {
+  familyInboxCount,
+  myInboxCount,
+  nextVisibleDueDate,
+  visibleLists,
+} from "../db/visible.ts";
 import { dueBadge } from "../util/duebadge.ts";
 
-const CaptureBar: FC = () => (
+export type CaptureTo = "mine" | "family";
+
+// `captureTo` picks which inbox the toggle starts on. Plain radios (styled
+// as a segmented control) so the Enter-to-submit textarea sends them along.
+const CaptureBar: FC<{ captureTo: CaptureTo }> = ({ captureTo }) => (
   <header class="capture-bar">
     <form class="capture global" method="post" action="/inbox">
       <textarea
@@ -16,17 +24,56 @@ const CaptureBar: FC = () => (
         required
         onkeydown="if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); this.form.requestSubmit(); }"
       ></textarea>
+      <fieldset class="capture-to">
+        <legend>capture to</legend>
+        <label>
+          <input
+            type="radio"
+            name="to"
+            value="mine"
+            checked={captureTo === "mine"}
+          />
+          <span>mine</span>
+        </label>
+        <label>
+          <input
+            type="radio"
+            name="to"
+            value="family"
+            checked={captureTo === "family"}
+          />
+          <span>family</span>
+        </label>
+      </fieldset>
       <button type="submit">capture</button>
     </form>
   </header>
+);
+
+const NavListItems: FC<{ lists: ListRow[]; activePath: string }> = ({
+  lists,
+  activePath,
+}) => (
+  <>
+    {lists.map((l) => (
+      <li
+        class={
+          activePath === `/lists/${l.id}` ? "nav-item active" : "nav-item"
+        }
+      >
+        <a href={`/lists/${l.id}`}>{l.name}</a>
+      </li>
+    ))}
+  </>
 );
 
 const SideNav: FC<{ activePath: string; user: UserRow }> = ({
   activePath,
   user,
 }) => {
-  const lists = allLists();
-  const unprocessed = unprocessedCount();
+  const lists = visibleLists(user);
+  const unprocessed = myInboxCount(user);
+  const familyCount = familyInboxCount(user);
   const isInbox = activePath === "/inbox";
   const isManage = activePath === "/lists";
   return (
@@ -39,13 +86,22 @@ const SideNav: FC<{ activePath: string; user: UserRow }> = ({
         </span>
       </a>
       <a
+        href="/family"
+        class={activePath === "/family" ? "nav-item active" : "nav-item"}
+      >
+        <span>family</span>
+        <span class={familyCount > 0 ? "badge active" : "badge"}>
+          {familyCount}
+        </span>
+      </a>
+      <a
         href="/due"
         class={activePath === "/due" ? "nav-item active" : "nav-item"}
       >
         <span>due</span>
         {(() => {
           const today = new Date().toISOString().slice(0, 10);
-          const next = nextDueDate(today);
+          const next = nextVisibleDueDate(user, today);
           if (!next) return null;
           const b = dueBadge(next);
           return (
@@ -54,23 +110,27 @@ const SideNav: FC<{ activePath: string; user: UserRow }> = ({
         })()}
       </a>
       <hr />
-      <ul class="nav-lists">
-        {lists.length === 0 ? (
+      {lists.mine.length === 0 && lists.family.length === 0 ? (
+        <ul class="nav-lists">
           <li class="nav-empty">no lists yet</li>
-        ) : (
-          lists.map((l) => (
-            <li
-              class={
-                activePath === `/lists/${l.id}`
-                  ? "nav-item active"
-                  : "nav-item"
-              }
-            >
-              <a href={`/lists/${l.id}`}>{l.name}</a>
-            </li>
-          ))
-        )}
-      </ul>
+        </ul>
+      ) : (
+        <>
+          {lists.mine.length > 0 && (
+            <ul class="nav-lists">
+              <NavListItems lists={lists.mine} activePath={activePath} />
+            </ul>
+          )}
+          {lists.family.length > 0 && (
+            <>
+              <p class="nav-label">family</p>
+              <ul class="nav-lists family">
+                <NavListItems lists={lists.family} activePath={activePath} />
+              </ul>
+            </>
+          )}
+        </>
+      )}
       <a
         href="/lists"
         class={isManage ? "nav-item subtle active" : "nav-item subtle"}
@@ -93,8 +153,12 @@ const SideNav: FC<{ activePath: string; user: UserRow }> = ({
   );
 };
 
-const MobileTopbar: FC<{ activePath: string }> = ({ activePath }) => {
-  const unprocessed = unprocessedCount();
+const MobileTopbar: FC<{ activePath: string; user: UserRow }> = ({
+  activePath,
+  user,
+}) => {
+  const unprocessed = myInboxCount(user);
+  const familyCount = familyInboxCount(user);
   return (
     <nav class="topbar">
       <a
@@ -104,6 +168,17 @@ const MobileTopbar: FC<{ activePath: string }> = ({ activePath }) => {
         inbox{" "}
         <span class={unprocessed > 0 ? "badge active" : "badge"}>
           {unprocessed}
+        </span>
+      </a>
+      <a
+        href="/family"
+        class={
+          activePath === "/family" ? "topbar-inbox active" : "topbar-inbox"
+        }
+      >
+        family{" "}
+        <span class={familyCount > 0 ? "badge active" : "badge"}>
+          {familyCount}
         </span>
       </a>
       <button
@@ -119,9 +194,16 @@ const MobileTopbar: FC<{ activePath: string }> = ({ activePath }) => {
 };
 
 // `user` is the logged-in user (c.get("user") in a route handler).
+// `captureTo` defaults to family on /family and to mine everywhere else;
+// family list pages pass "family".
 export const Layout: FC<
-  PropsWithChildren<{ title?: string; activePath?: string; user: UserRow }>
-> = ({ title, activePath = "", user, children }) => (
+  PropsWithChildren<{
+    title?: string;
+    activePath?: string;
+    user: UserRow;
+    captureTo?: CaptureTo;
+  }>
+> = ({ title, activePath = "", user, captureTo, children }) => (
   <html lang="en">
     <head>
       <meta charset="utf-8" />
@@ -134,8 +216,10 @@ export const Layout: FC<
       <script src="/static/init.js" defer></script>
     </head>
     <body>
-      <CaptureBar />
-      <MobileTopbar activePath={activePath} />
+      <CaptureBar
+        captureTo={captureTo ?? (activePath === "/family" ? "family" : "mine")}
+      />
+      <MobileTopbar activePath={activePath} user={user} />
       <div
         class="sidenav-backdrop"
         id="sidenav-backdrop"

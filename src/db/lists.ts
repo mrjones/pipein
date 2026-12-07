@@ -5,12 +5,18 @@ export interface ListRow {
   name: string;
   position: number;
   created_at: string;
+  // Whose list it is; null means family.
+  user_id: number | null;
 }
 
+const COLS = "id, name, position, created_at, user_id";
+
+// Every list, anyone's. Pages, the sidenav and dropdowns use the per-user
+// queries in visible.ts instead.
 export function allLists(): ListRow[] {
   return db
     .query<ListRow, []>(
-      "SELECT id, name, position, created_at FROM lists ORDER BY position ASC, id ASC",
+      `SELECT ${COLS} FROM lists ORDER BY position ASC, id ASC`,
     )
     .all();
 }
@@ -18,25 +24,35 @@ export function allLists(): ListRow[] {
 export function getList(id: number): ListRow | null {
   return (
     db
-      .query<ListRow, [number]>(
-        "SELECT id, name, position, created_at FROM lists WHERE id = ?",
-      )
+      .query<ListRow, [number]>(`SELECT ${COLS} FROM lists WHERE id = ?`)
       .get(id) ?? null
   );
 }
 
-export function createList(name: string): ListRow {
+function nextPosition(): number {
   const max = db
     .query<{ max_pos: number | null }, []>(
       "SELECT MAX(position) AS max_pos FROM lists",
     )
     .get();
-  const position = (max?.max_pos ?? 0) + 1.0;
+  return (max?.max_pos ?? 0) + 1.0;
+}
+
+// `userId` null (the default) makes a family list.
+export function createList(name: string, userId: number | null = null): ListRow {
   return db
-    .query<ListRow, [string, number]>(
-      "INSERT INTO lists (name, position) VALUES (?, ?) RETURNING id, name, position, created_at",
+    .query<ListRow, [string, number, number | null]>(
+      `INSERT INTO lists (name, position, user_id) VALUES (?, ?, ?) RETURNING ${COLS}`,
     )
-    .get(name, position)!;
+    .get(name, nextPosition(), userId)!;
+}
+
+// Makes a list someone's (or the family's, with null). It goes to the end
+// of its new group.
+export function setListOwner(id: number, userId: number | null): void {
+  db.query<unknown, [number | null, number, number]>(
+    "UPDATE lists SET user_id = ?, position = ? WHERE id = ?",
+  ).run(userId, nextPosition(), id);
 }
 
 export function deleteList(id: number): void {

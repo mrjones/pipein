@@ -1,6 +1,7 @@
 import type { FC } from "hono/jsx";
 import type { ListRow } from "../db/lists.ts";
 import type { UserRow } from "../db/users.ts";
+import type { VisibleLists } from "../db/visible.ts";
 import { Layout } from "./layout.tsx";
 
 const DisplayRow: FC<{ list: ListRow }> = ({ list }) => (
@@ -18,6 +19,15 @@ const DisplayRow: FC<{ list: ListRow }> = ({ list }) => (
       hx-swap="outerHTML"
     >
       rename
+    </button>
+    <button
+      class="edit"
+      hx-post={`/lists/${list.id}/move`}
+      hx-vals={JSON.stringify({ to: list.user_id === null ? "mine" : "family" })}
+      hx-target="#lists-area"
+      hx-swap="outerHTML"
+    >
+      {list.user_id === null ? "make mine" : "make family"}
     </button>
     <button
       class="danger"
@@ -61,28 +71,58 @@ const EditingRow: FC<{ list: ListRow }> = ({ list }) => (
   </li>
 );
 
-export const ListsFragment: FC<{
+// One group (mine or family), reorderable within itself: each group is its
+// own Sortable container, so a list can't be dragged across.
+const ListGroup: FC<{
   lists: ListRow[];
+  group: "mine" | "family";
+  editingId?: number;
+  empty: string;
+}> = ({ lists, group, editingId, empty }) =>
+  lists.length === 0 ? (
+    <p class="empty">{empty}</p>
+  ) : (
+    <ul
+      class="lists"
+      data-group={group}
+      data-sortable="lists"
+      data-reorder-url="/lists/order"
+    >
+      {lists.map((l) =>
+        editingId === l.id ? <EditingRow list={l} /> : <DisplayRow list={l} />,
+      )}
+    </ul>
+  );
+
+export const ListsFragment: FC<{
+  lists: VisibleLists;
   editingId?: number;
 }> = ({ lists, editingId }) => (
   <div id="lists-area">
-    {lists.length === 0 ? (
+    {lists.mine.length === 0 && lists.family.length === 0 ? (
       <p class="empty">No lists yet. Create one above.</p>
     ) : (
-      <ul class="lists" data-sortable="lists" data-reorder-url="/lists/order">
-        {lists.map((l) =>
-          editingId === l.id ? (
-            <EditingRow list={l} />
-          ) : (
-            <DisplayRow list={l} />
-          ),
-        )}
-      </ul>
+      <>
+        <h2>mine</h2>
+        <ListGroup
+          lists={lists.mine}
+          group="mine"
+          editingId={editingId}
+          empty="No lists of your own."
+        />
+        <h2>family</h2>
+        <ListGroup
+          lists={lists.family}
+          group="family"
+          editingId={editingId}
+          empty="No family lists."
+        />
+      </>
     )}
   </div>
 );
 
-export const ManageListsPage: FC<{ user: UserRow; lists: ListRow[] }> = ({
+export const ManageListsPage: FC<{ user: UserRow; lists: VisibleLists }> = ({
   user,
   lists,
 }) => (
@@ -102,6 +142,10 @@ export const ManageListsPage: FC<{ user: UserRow; lists: ListRow[] }> = ({
         autocomplete="off"
         required
       />
+      <label class="family-option">
+        <input type="checkbox" name="family" value="1" />
+        <span>family</span>
+      </label>
       <button type="submit">add list</button>
     </form>
     <ListsFragment lists={lists} />

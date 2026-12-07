@@ -1,5 +1,6 @@
 import type { FC } from "hono/jsx";
 import type { ListRow } from "../db/lists.ts";
+import type { UserRow } from "../db/users.ts";
 import { Layout } from "./layout.tsx";
 
 const DisplayRow: FC<{ list: ListRow }> = ({ list }) => (
@@ -81,8 +82,11 @@ export const ListsFragment: FC<{
   </div>
 );
 
-export const ManageListsPage: FC<{ lists: ListRow[] }> = ({ lists }) => (
-  <Layout title="manage lists" activePath="/lists">
+export const ManageListsPage: FC<{ user: UserRow; lists: ListRow[] }> = ({
+  user,
+  lists,
+}) => (
+  <Layout title="manage lists" activePath="/lists" user={user}>
     <h1>lists</h1>
     <form
       class="inline"

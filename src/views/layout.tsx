@@ -2,6 +2,7 @@ import type { FC, PropsWithChildren } from "hono/jsx";
 import { unprocessedCount } from "../db/inbox.ts";
 import { allLists } from "../db/lists.ts";
 import { nextDueDate } from "../db/tasks.ts";
+import type { UserRow } from "../db/users.ts";
 import { dueBadge } from "../util/duebadge.ts";
 
 const CaptureBar: FC = () => (
@@ -20,7 +21,10 @@ const CaptureBar: FC = () => (
   </header>
 );
 
-const SideNav: FC<{ activePath: string }> = ({ activePath }) => {
+const SideNav: FC<{ activePath: string; user: UserRow }> = ({
+  activePath,
+  user,
+}) => {
   const lists = allLists();
   const unprocessed = unprocessedCount();
   const isInbox = activePath === "/inbox";
@@ -79,6 +83,9 @@ const SideNav: FC<{ activePath: string }> = ({ activePath }) => {
       >
         settings
       </a>
+      <p class="signed-in">
+        signed in as <span class="user-name">{user.name}</span>
+      </p>
       <form method="post" action="/logout" class="logout">
         <button type="submit" class="nav-item subtle">log out</button>
       </form>
@@ -111,9 +118,10 @@ const MobileTopbar: FC<{ activePath: string }> = ({ activePath }) => {
   );
 };
 
+// `user` is the logged-in user (c.get("user") in a route handler).
 export const Layout: FC<
-  PropsWithChildren<{ title?: string; activePath?: string }>
-> = ({ title, activePath = "", children }) => (
+  PropsWithChildren<{ title?: string; activePath?: string; user: UserRow }>
+> = ({ title, activePath = "", user, children }) => (
   <html lang="en">
     <head>
       <meta charset="utf-8" />
@@ -134,7 +142,7 @@ export const Layout: FC<
         onclick="document.getElementById('sidenav').classList.remove('open'); this.classList.remove('open');"
       ></div>
       <div class="layout">
-        <SideNav activePath={activePath} />
+        <SideNav activePath={activePath} user={user} />
         <main>{children}</main>
       </div>
     </body>

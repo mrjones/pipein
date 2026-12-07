@@ -1,7 +1,9 @@
 import { Hono } from "hono";
 import { serveStatic } from "hono/bun";
 import { logger } from "hono/logger";
+import { allowedEmails } from "./src/auth/config.ts";
 import { requireLogin } from "./src/auth/middleware.ts";
+import { syncUsers } from "./src/db/users.ts";
 import { authRouter } from "./src/routes/auth.tsx";
 import { inboxRouter } from "./src/routes/inbox.tsx";
 import { ingestRouter } from "./src/routes/ingest.tsx";
@@ -13,6 +15,9 @@ import { redactSecrets } from "./src/util/redact.ts";
 const PORT = Number(process.env.PIPEIN_PORT ?? 16916);
 // Loopback by default: in production a reverse proxy terminates TLS in front.
 const HOSTNAME = process.env.PIPEIN_HOST ?? "127.0.0.1";
+
+// Everyone on the login allowlist gets a users row, logged in yet or not.
+syncUsers(allowedEmails());
 
 export const app = new Hono();
 

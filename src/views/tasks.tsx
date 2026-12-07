@@ -2,6 +2,7 @@ import type { FC } from "hono/jsx";
 import type { InboxItemRow } from "../db/inbox.ts";
 import type { ListRow } from "../db/lists.ts";
 import type { DueTaskRow, TaskRow } from "../db/tasks.ts";
+import type { UserRow } from "../db/users.ts";
 import { Layout } from "./layout.tsx";
 
 function rowState(task: TaskRow, today: string): "done" | "snoozed" | "active" {
@@ -108,6 +109,7 @@ export const TasksFragment: FC<{
 );
 
 export const ListPage: FC<{
+  user: UserRow;
   list: ListRow;
   tasks: TaskRow[];
   showDone: boolean;
@@ -115,8 +117,17 @@ export const ListPage: FC<{
   hasDone: boolean;
   hasSnoozed: boolean;
   today: string;
-}> = ({ list, tasks, showDone, showSnoozed, hasDone, hasSnoozed, today }) => (
-  <Layout title={list.name} activePath={`/lists/${list.id}`}>
+}> = ({
+  user,
+  list,
+  tasks,
+  showDone,
+  showSnoozed,
+  hasDone,
+  hasSnoozed,
+  today,
+}) => (
+  <Layout title={list.name} activePath={`/lists/${list.id}`} user={user}>
     <h1>{list.name}</h1>
     <form
       class="inline"
@@ -147,11 +158,12 @@ export const ListPage: FC<{
   </Layout>
 );
 
-export const DuePage: FC<{ tasks: DueTaskRow[]; today: string }> = ({
-  tasks,
-  today,
-}) => (
-  <Layout title="due" activePath="/due">
+export const DuePage: FC<{
+  user: UserRow;
+  tasks: DueTaskRow[];
+  today: string;
+}> = ({ user, tasks, today }) => (
+  <Layout title="due" activePath="/due" user={user}>
     <h1>due</h1>
     {tasks.length === 0 ? (
       <p class="empty">Nothing upcoming.</p>
@@ -197,11 +209,16 @@ export const DuePage: FC<{ tasks: DueTaskRow[]; today: string }> = ({
 );
 
 export const EditTaskPage: FC<{
+  user: UserRow;
   task: TaskRow;
   list: ListRow;
   origin?: InboxItemRow | null;
-}> = ({ task, list, origin }) => (
-  <Layout title={`edit · ${task.title}`} activePath={`/lists/${list.id}`}>
+}> = ({ user, task, list, origin }) => (
+  <Layout
+    title={`edit · ${task.title}`}
+    activePath={`/lists/${list.id}`}
+    user={user}
+  >
     <p class="crumbs">
       <a href={`/lists/${list.id}`}>← {list.name}</a>
     </p>

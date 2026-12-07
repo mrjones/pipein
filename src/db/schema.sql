@@ -43,3 +43,13 @@ CREATE TABLE IF NOT EXISTS allowed_senders (
   email       TEXT PRIMARY KEY,
   created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- People who can log in (see "Family mode" in PLAN.md). Rows come from the
+-- login allowlist and are never deleted when someone is removed from it.
+-- Emails are stored lowercased.
+CREATE TABLE IF NOT EXISTS users (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  email       TEXT    NOT NULL UNIQUE,
+  name        TEXT    NOT NULL,
+  created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+);

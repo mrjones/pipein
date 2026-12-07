@@ -4,14 +4,16 @@ import { startSession } from "../src/auth/session.ts";
 import { type Resolver, setResolverForTests } from "../src/ingest/verify.ts";
 import { app } from "../server.ts";
 
-export const OWNER = "owner@example.com"; // matches tests/setup.ts
+// Both on the login allowlist in tests/setup.ts.
+export const OWNER = "owner@example.com";
+export const PARTNER = "partner@example.com";
 
 export function resetDb(): void {
   db.exec(
-    "DELETE FROM tasks; DELETE FROM inbox_items; DELETE FROM lists; DELETE FROM allowed_senders;",
+    "DELETE FROM tasks; DELETE FROM inbox_items; DELETE FROM lists; DELETE FROM allowed_senders; DELETE FROM users;",
   );
   db.exec(
-    "DELETE FROM sqlite_sequence WHERE name IN ('tasks','inbox_items','lists');",
+    "DELETE FROM sqlite_sequence WHERE name IN ('tasks','inbox_items','lists','users');",
   );
 }
 
@@ -47,23 +49,54 @@ export const fakeResolver: Resolver = {
 };
 setResolverForTests(fakeResolver);
 
-const ownerCookie = await sessionCookieFor(OWNER);
+// Minted up front, so a test that moves the clock can't skew them.
+const cookies = new Map<string, string>([
+  [OWNER, await sessionCookieFor(OWNER)],
+  [PARTNER, await sessionCookieFor(PARTNER)],
+]);
+
+// app.request, logged in as `email`.
+export async function requestAs(
+  email: string,
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  let cookie = cookies.get(email);
+  if (!cookie) {
+    cookie = await sessionCookieFor(email);
+    cookies.set(email, cookie);
+  }
+  const headers = new Headers(init.headers);
+  if (!headers.has("Cookie")) headers.set("Cookie", cookie);
+  return app.request(path, { ...init, headers });
+}
 
 // app.request, logged in as the owner.
 export function request(path: string, init: RequestInit = {}): Promise<Response> {
-  const headers = new Headers(init.headers);
-  if (!headers.has("Cookie")) headers.set("Cookie", ownerCookie);
-  return Promise.resolve(app.request(path, { ...init, headers }));
+  return requestAs(OWNER, path, init);
+}
+
+export async function postFormAs(
+  email: string,
+  path: string,
+  fields: Record<string, string> = {},
+): Promise<Response> {
+  return requestAs(email, path, {
+    method: "POST",
+    body: new URLSearchParams(fields),
+  });
 }
 
 export async function postForm(
   path: string,
   fields: Record<string, string> = {},
 ): Promise<Response> {
-  return request(path, {
-    method: "POST",
-    body: new URLSearchParams(fields),
-  });
+  return postFormAs(OWNER, path, fields);
+}
+
+export async function getTextAs(email: string, path: string): Promise<string> {
+  const res = await requestAs(email, path);
+  return res.text();
 }
 
 export async function get(path: string): Promise<Response> {

@@ -786,6 +786,15 @@ ul.tasks li.task .snooze-until {
   font-variant-numeric: tabular-nums;
 }
 
+aside.sidenav .signed-in {
+  margin: 0.8rem 0 0;
+  padding: 0 0.6rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+aside.sidenav .signed-in .user-name { color: var(--fg); }
+aside.sidenav .signed-in + form.logout .nav-item { margin-top: 0.2rem; }
 aside.sidenav form.logout { margin: 0; }
 aside.sidenav form.logout button {
   border: none;
@@ -817,7 +826,9 @@ main.login a.login-button {
 }
 main.login a.login-button:hover { background: #f0f0eb; }
 
+.settings-name .hint,
 .settings-senders .hint { color: #666; max-width: 36rem; }
+.settings-name .warning,
 .settings-senders .warning { color: var(--danger); }
 ul.senders { list-style: none; padding: 0; margin: 0 0 1rem; max-width: 36rem; }
 ul.senders li {

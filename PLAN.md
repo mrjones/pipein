@@ -155,7 +155,7 @@ We rely on **integration tests** as the primary safety net (with unit tests as a
 - **Runner:** `bun test`. Test files in `tests/*.test.ts`.
 - **Drive the real app:** tests call `app.request(path, init)` — Hono's in-process equivalent of curl. Real routes, real SQL, real HTML rendering, no network round-trip. A small `tests/boot.test.ts` does spin up `Bun.serve` on a random port to verify the actual boot path.
 - **DB isolation:** `tests/setup.ts` (loaded via `bunfig.toml`'s `preload`) creates a tempdir SQLite file before any imports run; `resetDb()` truncates all tables in `beforeEach`.
-- **Helpers:** `tests/helpers.ts` exposes `postForm`, `get`, `getText`, `resetDb`.
+- **Helpers:** `tests/helpers.ts` exposes `postForm`, `get`, `getText`, `resetDb` (all as the owner), plus `requestAs`, `postFormAs`, `getTextAs` to act as another allowlisted user (`PARTNER`).
 - **Discipline:** every behavior change ships with a test. See the "Testing rule" in `CLAUDE.md`. The current suite has already caught one UI bug ("show completed" link visibility) — keep that signal alive.
 
 ### Navigation & layout
@@ -298,7 +298,7 @@ Problem: on ForwardEmail's free plan the webhook URL (secret included) is in a p
 - The login allowlist stays in `data/allowed-emails` (deliberately not editable from the UI: a stolen session shouldn't be able to grant itself more access).
 - Later, maybe: a "recently dropped" list on the settings page, so adding a new sender is one click.
 
-## Family mode: several users, private + family [TBD — design agreed 2026-12-07]
+## Family mode: several users, private + family [in progress — design agreed 2026-12-07]
 
 Goal: pipein becomes the task system for one family. Each person keeps private lists; anyone can capture into a shared family inbox; family tasks get an owner so it's clear what's picked up and what isn't.
 
@@ -320,11 +320,13 @@ Existing lists and inbox items all become the author's private ones.
 - **Several family lists are supported**, though one may be all that's used.
 - **One owner per task.** No shared ownership, comments, activity history, or notifications.
 
-### Users *(proposed)*
+### Users [done — slice 1]
 
-- The login allowlist (`data/allowed-emails`) stays the only way to add a person. A `users` row is created for each allowlisted address at startup and at login, so a new person can be given tasks before they first sign in.
-- `name` defaults to the part of the email before the `@`; editable on `/settings`.
+- The login allowlist (`data/allowed-emails`) stays the only way to add a person. A `users` row is created for each allowlisted address at startup and again on every logged-in request (the allowlist file can change without a restart, and the check only writes when someone is missing), so a new person can be given tasks before they first sign in.
+- `name` defaults to the part of the email before the `@`; editable on `/settings` ("your name", `POST /settings/name`). Trimmed; empty or over 40 characters is rejected with a 400 and a message (not silently truncated). You can only rename yourself: the form carries no user id.
 - Removing someone from the allowlist stops their login; their row and tasks stay.
+- **Current user in code:** `requireLogin` puts the `users` row on the Hono context; route handlers read it with `c.get("user")` (typed via Hono's `ContextVariableMap`, declared in `src/auth/middleware.ts`). Unset on public paths. Page components take a `user` prop and pass it to `Layout`, which requires it; the sidenav shows "signed in as <name>" above log out.
+- **Tests:** `tests/setup.ts` allowlists `owner@example.com` and `partner@example.com`; `tests/helpers.ts` exports `OWNER`, `PARTNER`, and `requestAs` / `postFormAs` / `getTextAs` for acting as a given user (`request` / `postForm` / `getText` stay the owner).
 - Migration: existing lists, inbox items and allowed senders go to the first address in the allowlist (the author). Copy `data/pipein.db` aside before running it.
 
 ### Capture
@@ -349,7 +351,7 @@ Existing lists and inbox items all become the author's private ones.
 
 ### Slices (each ships with tests)
 
-1. [TBD] **Users.** Table, allowlist sync, current user available to every route, name on `/settings`, "signed in as" in the sidenav. No other visible change.
+1. [done] **Users.** Table, allowlist sync, current user available to every route, name on `/settings`, "signed in as" in the sidenav. No other visible change.
 2. [TBD] **Mine vs family.** Columns + migration, nav/dropdown filtering, family lists, list switch, capture toggle, move button, family inbox section on `/family`.
 3. [TBD] **Owners.** `tasks.owner_id`, owner on process/edit pages, the rest of `/family`, `/me`, `/due` filtering.
 4. [TBD] **Email.** `family@` routing, senders per user, DNS record, runbook update.
@@ -374,12 +376,12 @@ Existing lists and inbox items all become the author's private ones.
 | Tech stack & architecture | [done] | Bun + Hono + SQLite + HTMX, deployed behind Apache at `pipein.mrjon.es`. |
 | Data model (concrete) | [done] | SQL schema above. `position` lives on `tasks` as `REAL`. |
 | Project bootstrap | [done] | `package.json`, `tsconfig.json`, `.gitignore`, schema migration, minimal Hono server on port 16916. |
-| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 209 tests, all green. |
+| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 228 tests, all green. |
 | Email-forward ingest, Phase A | [done] | `POST /ingest/email`, shared-secret auth (header or query), mailparser-shaped JSON, subject on first line of `raw_content`. |
 | Email-forward ingest, Phase B | [done] | ForwardEmail.net MX + webhook TXT record at Gandi; see `email-ingestion.md`. |
 | HTTPS + Google login | [done] | See "Going public". |
 | Email ingest verification | [done] | ForwardEmail source check + allowed senders (`/settings`). |
-| Family mode | [TBD] | Design agreed 2026-12-07; four slices, none started. |
+| Family mode | [in progress] | Design agreed 2026-12-07; four slices. Slice 1 (users) done; 2–4 TBD. |
 | MVP build | [in progress] | See checklist below. |
 
 ## Open questions

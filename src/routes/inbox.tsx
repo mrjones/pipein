@@ -17,7 +17,9 @@ inboxRouter.get("/", (c) => c.redirect("/inbox", 302));
 
 inboxRouter.get("/inbox", (c) => {
   const items = listInboxItems("unprocessed");
-  return c.html(<InboxPage items={items} lists={allLists()} />);
+  return c.html(
+    <InboxPage user={c.get("user")} items={items} lists={allLists()} />,
+  );
 });
 
 inboxRouter.post("/inbox", async (c) => {
@@ -46,6 +48,7 @@ inboxRouter.get("/inbox/:id", (c) => {
   if (!item) return c.text("not found", 404);
   return c.html(
     <ProcessPage
+      user={c.get("user")}
       item={item}
       lists={allLists()}
       tasks={tasksFromInboxItem(id)}

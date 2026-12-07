@@ -2,13 +2,15 @@ import type { FC } from "hono/jsx";
 import type { InboxItemRow } from "../db/inbox.ts";
 import type { ListRow } from "../db/lists.ts";
 import type { TaskRow } from "../db/tasks.ts";
+import type { UserRow } from "../db/users.ts";
 import { Layout } from "./layout.tsx";
 
-export const InboxPage: FC<{ items: InboxItemRow[]; lists: ListRow[] }> = ({
-  items,
-  lists,
-}) => (
-  <Layout title="inbox" activePath="/inbox">
+export const InboxPage: FC<{
+  user: UserRow;
+  items: InboxItemRow[];
+  lists: ListRow[];
+}> = ({ user, items, lists }) => (
+  <Layout title="inbox" activePath="/inbox" user={user}>
     <h1>inbox</h1>
     <h2>unprocessed ({items.length})</h2>
     {items.length === 0 ? (
@@ -60,11 +62,12 @@ export const InboxPage: FC<{ items: InboxItemRow[]; lists: ListRow[] }> = ({
 );
 
 export const ProcessPage: FC<{
+  user: UserRow;
   item: InboxItemRow;
   lists: ListRow[];
   tasks: TaskRow[];
-}> = ({ item, lists, tasks }) => (
-  <Layout title="processing inbox item" activePath="/inbox">
+}> = ({ user, item, lists, tasks }) => (
+  <Layout title="processing inbox item" activePath="/inbox" user={user}>
     <p class="crumbs">
       <a href="/inbox">← inbox</a>
     </p>

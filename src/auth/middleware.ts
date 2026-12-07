@@ -1,6 +1,15 @@
 import type { MiddlewareHandler } from "hono";
 import { allowedEmails, loginConfigured } from "./config.ts";
+import { syncUsers, userByEmail, type UserRow } from "../db/users.ts";
 import { readSession, renewIfStale } from "./session.ts";
+
+// The logged-in user, set by requireLogin. Unset on public paths, which
+// therefore must not read it.
+declare module "hono" {
+  interface ContextVariableMap {
+    user: UserRow;
+  }
+}
 
 // Routes reachable without a session. /ingest/email has its own secret.
 const PUBLIC_PREFIXES = ["/static/", "/auth/"];
@@ -19,8 +28,13 @@ export const requireLogin: MiddlewareHandler = async (c, next) => {
   if (!loginConfigured()) return c.text("login not configured", 503);
 
   const session = await readSession(c);
+  const allowed = allowedEmails();
   // Re-check the allowlist so removing an address revokes its sessions.
-  if (session && allowedEmails().has(session.email)) {
+  if (session && allowed.has(session.email)) {
+    // The allowlist file can change without a restart, so rows are synced
+    // here as well as at startup.
+    syncUsers(allowed);
+    c.set("user", userByEmail(session.email)!);
     await renewIfStale(c, session);
     return next();
   }

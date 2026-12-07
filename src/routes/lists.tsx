@@ -15,7 +15,7 @@ listsRouter.get("/lists", (c) => {
   if (c.req.query("fragment") === "1") {
     return c.html(<ListsFragment lists={allLists()} />);
   }
-  return c.html(<ManageListsPage lists={allLists()} />);
+  return c.html(<ManageListsPage user={c.get("user")} lists={allLists()} />);
 });
 
 listsRouter.post("/lists", async (c) => {

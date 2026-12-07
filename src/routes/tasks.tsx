@@ -78,7 +78,11 @@ function renderTasksFragment(
 tasksRouter.get("/due", (c) => {
   const today = todayIso();
   return c.html(
-    <DuePage tasks={activeTasksWithDueDate(today)} today={today} />,
+    <DuePage
+      user={c.get("user")}
+      tasks={activeTasksWithDueDate(today)}
+      today={today}
+    />,
   );
 });
 
@@ -92,6 +96,7 @@ tasksRouter.get("/lists/:id", (c) => {
   const today = todayIso();
   return c.html(
     <ListPage
+      user={c.get("user")}
       list={list}
       tasks={tasksForList(id, {
         includeDone: showDone,
@@ -155,7 +160,14 @@ tasksRouter.get("/tasks/:id/edit", (c) => {
   const list = getList(task.list_id);
   if (!list) return c.text("list not found", 404);
   const origin = task.origin_inbox_id ? getInboxItem(task.origin_inbox_id) : null;
-  return c.html(<EditTaskPage task={task} list={list} origin={origin} />);
+  return c.html(
+    <EditTaskPage
+      user={c.get("user")}
+      task={task}
+      list={list}
+      origin={origin}
+    />,
+  );
 });
 
 tasksRouter.post("/tasks/:id", async (c) => {

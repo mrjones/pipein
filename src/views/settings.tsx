@@ -1,14 +1,36 @@
 import type { FC } from "hono/jsx";
 import type { AllowedSenderRow } from "../db/senders.ts";
+import { MAX_NAME_LENGTH, type UserRow } from "../db/users.ts";
 import { Layout } from "./layout.tsx";
 
 export const SettingsPage: FC<{
+  user: UserRow;
   senders: AllowedSenderRow[];
   inboxAddress: string;
-  error?: string;
-}> = ({ senders, inboxAddress, error }) => (
-  <Layout title="settings" activePath="/settings">
+  nameError?: string;
+  sendersError?: string;
+}> = ({ user, senders, inboxAddress, nameError, sendersError }) => (
+  <Layout title="settings" activePath="/settings" user={user}>
     <h1>settings</h1>
+    <section class="settings-name">
+      <h2>your name</h2>
+      <p class="hint">
+        What pipein calls you. You log in as{" "}
+        <code>{user.email}</code>.
+      </p>
+      <form method="post" action="/settings/name" class="inline">
+        <input
+          type="text"
+          name="name"
+          value={user.name}
+          maxlength={MAX_NAME_LENGTH}
+          autocomplete="off"
+          required
+        />
+        <button type="submit">save</button>
+      </form>
+      {nameError && <p class="warning">{nameError}</p>}
+    </section>
     <section class="settings-senders">
       <h2>allowed email senders</h2>
       <p class="hint">
@@ -49,7 +71,7 @@ export const SettingsPage: FC<{
         />
         <button type="submit">add</button>
       </form>
-      {error && <p class="warning">{error}</p>}
+      {sendersError && <p class="warning">{sendersError}</p>}
     </section>
   </Layout>
 );

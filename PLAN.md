@@ -411,6 +411,30 @@ Existing lists and inbox items all become the author's private ones. [done — s
 - Capture from an iPhone: the web share-target route doesn't exist on iOS; the equivalent is an iOS Shortcut that posts to pipein.
 - Notifications when something is assigned.
 
+## Usability round 1: capture focus, to-do lists vs collections, satisfying completion [in progress — agreed 2026-12-08]
+
+Feedback from real use. Two slices, each with tests.
+
+### Slice 1 [TBD] — capture focus, button, to-do lists vs collections
+
+- **Capture focus:** the capture box has focus when `/inbox` loads (the page `/` lands on), so "open the app, type" needs no click. Only on `/inbox`: list pages, `/family`, `/me` and `/due` are for reading and ticking. On a phone this opens the keyboard every time; accepted for now. If it gets annoying: a separate bookmarkable `/capture` that focuses, with `/` left alone (not built).
+- **Capture button:** "capture" is a filled button (accent background, white text), so the box is the only outlined white rectangle. The "add task" button on list pages gets the same look. Row actions (delete, release, give to …) stay quiet.
+- **To-do list vs collection:** a list is one or the other. A to-do list is work to get through; a collection is anything else (movies to watch). One flag on the list; existing lists and new lists are to-do lists. Flipped on `/lists` with a button next to "make mine / make family"; collections are labelled there.
+- **One rule:** owners, "my tasks" (`/me`), the family page's "no owner" and per-person sections, and the family badge apply only to to-do lists. Everything else is the same for both kinds: ticking off, due dates, `/due` and its badge, filing inbox items, mine vs family.
+- **Owners on collections:** a task on a collection never has an owner, the same way a task on a private list never has one. Turning a family to-do list into a collection clears its tasks' owners. The single place that rule lives (`clearPrivateOwners` today) grows to cover collections. Owner tags and owner fields are not shown for collections.
+
+### Slice 2 [TBD] — satisfying completion
+
+- **Who ticked it:** ticking a task records who did it (`done_by`); unticking clears it. Tasks completed before this existed are attributed by the migration: on a private list to the list's person, on a family list to the task's owner if it had one, otherwise to nobody.
+- **Done this week, on a list page:** under the active tasks, the tasks on that list completed in the last 7 days (rolling, not a calendar week, so it never empties on Monday): crossed off, newest first, count in the heading. Shown for to-do lists and collections alike. Unticking there is the undo for a stray tick. On a family to-do list each row says who did it.
+- **Older completed tasks:** "show completed" stays, as the way to see everything ever completed on the list; it is offered only when the list has completed tasks older than the 7 days.
+- **Done this week, on `/me`:** the tasks *I* ticked in the last 7 days on to-do lists, across lists, newest first. This is the weekly accomplishments view. A family task shows only for the person who ticked it, whoever owned it.
+- **The tick flourish:** on click the circle fills with a check and pops, and the title is struck through. It starts in the browser on the click, before the server answers, and animates only transform and opacity, so it cannot wait on the network or cause layout work. Applies wherever a task can be ticked.
+- **The move:** when the server's answer arrives the row slides from the active tasks to "done this week" (and back on untick), using the browser's view transitions through HTMX's `transition:true` swap. About 200ms; the page stays clickable while it plays; browsers without view transitions just swap. On list pages and `/me`. `/due` and `/family` keep their full-page reload and get the tick flourish only.
+- **Reduced motion:** with `prefers-reduced-motion` nothing animates.
+- **Not verified here:** there is no browser on the server, so tests cover markup, classes and data, not how the animation feels. The author tunes by eye.
+- **Not built:** a family-wide "done this week" (a candidate for the e-paper dashboard), streaks, counts over time.
+
 ## Backlog (operational)
 
 - **TLS.** See "Going public" above.
@@ -430,6 +454,7 @@ Existing lists and inbox items all become the author's private ones. [done — s
 | HTTPS + Google login | [done] | See "Going public". |
 | Email ingest verification | [done] | ForwardEmail source check + allowed senders (`/settings`). |
 | Family mode | [done] | Design agreed 2026-12-07; four slices, all done: users, mine vs family, owners, email. The `family` TXT record at Gandi is a manual deploy step. |
+| Usability round 1 | [in progress] | Agreed 2026-12-08; two slices: capture focus + button + to-do lists vs collections, then satisfying completion. |
 | MVP build | [in progress] | See checklist below. |
 
 ## Open questions

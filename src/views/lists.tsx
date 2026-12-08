@@ -11,6 +11,7 @@ const DisplayRow: FC<{ list: ListRow }> = ({ list }) => (
     </span>
     <a class="name" href={`/lists/${list.id}`}>
       {list.name}
+      {list.kind === "collection" && <span class="kind-tag">collection</span>}
     </a>
     <button
       class="edit"
@@ -28,6 +29,17 @@ const DisplayRow: FC<{ list: ListRow }> = ({ list }) => (
       hx-swap="outerHTML"
     >
       {list.user_id === null ? "make mine" : "make family"}
+    </button>
+    <button
+      class="edit"
+      hx-post={`/lists/${list.id}/kind`}
+      hx-vals={JSON.stringify({
+        to: list.kind === "collection" ? "todo" : "collection",
+      })}
+      hx-target="#lists-area"
+      hx-swap="outerHTML"
+    >
+      {list.kind === "collection" ? "make to-do list" : "make collection"}
     </button>
     <button
       class="danger"

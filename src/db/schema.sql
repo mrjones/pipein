@@ -17,7 +17,13 @@ CREATE TABLE IF NOT EXISTS lists (
   created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
   -- Whose list it is; empty means family. Added to older databases by
   -- migrateMineVsFamily (src/db/migrations.ts).
-  user_id     INTEGER REFERENCES users(id)
+  user_id     INTEGER REFERENCES users(id),
+  -- 'todo' (work to get through) or 'collection' (anything else, e.g.
+  -- movies to watch). Owners, /me and the family page's owner sections
+  -- apply to to-do lists only. Added to older databases by migrateListKind
+  -- (src/db/migrations.ts).
+  kind        TEXT    NOT NULL DEFAULT 'todo'
+                      CHECK (kind IN ('todo','collection'))
 );
 -- idx_lists_position is created in src/db/index.ts after the position
 -- migration runs, since pre-position dev DBs don't yet have the column.
@@ -46,9 +52,10 @@ CREATE TABLE IF NOT EXISTS tasks (
   origin_inbox_id  INTEGER REFERENCES inbox_items(id) ON DELETE SET NULL,
   created_at       TEXT    NOT NULL DEFAULT (datetime('now')),
   snooze_until     TEXT,
-  -- Who has picked it up; empty means nobody. Only set on family lists (on
-  -- a private list the list's person is the implicit owner). Added to older
-  -- databases by migrateTaskOwners (src/db/migrations.ts).
+  -- Who has picked it up; empty means nobody. Only set on family to-do
+  -- lists (on a private list the list's person is the implicit owner; a
+  -- collection has no owners). Added to older databases by
+  -- migrateTaskOwners (src/db/migrations.ts).
   owner_id         INTEGER REFERENCES users(id)
 );
 

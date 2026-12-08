@@ -12,9 +12,9 @@ import { allUsers, type UserRow } from "./users.ts";
 // these queries as they are.
 //
 // A null user_id means family. A null owner_id means nobody has picked the
-// task up (it is only ever set on family lists).
+// task up (it is only ever set on family to-do lists).
 
-const LIST_COLS = "id, name, position, created_at, user_id";
+const LIST_COLS = "id, name, position, created_at, user_id, kind";
 const INBOX_COLS =
   "id, source, raw_content, status, created_at, processed_at, user_id";
 
@@ -26,6 +26,10 @@ const TASK_WITH_LIST_COLS = `t.id, t.list_id, t.title, t.description,
 
 // Not done and not snoozed; binds `today`. The rule /due has always used.
 const ACTIVE = "t.done = 0 AND (t.snooze_until IS NULL OR t.snooze_until <= ?)";
+
+// On a to-do list, not a collection. Owners, /me, the family page's owner
+// sections and the family badge are about to-do lists only.
+const TODO_LIST = "l.kind = 'todo'";
 
 // "My tasks": on my private lists, or on family lists and mine or nobody's.
 // Binds the user's id twice. A family task someone else owns is theirs.
@@ -123,7 +127,7 @@ export function familyMembers(_user: UserRow): UserRow[] {
   return allUsers();
 }
 
-// Active family tasks nobody has picked up, in list (nav) order.
+// Active family to-do tasks nobody has picked up, in list (nav) order.
 export function unownedFamilyTasks(
   _user: UserRow,
   today: string,
@@ -133,7 +137,8 @@ export function unownedFamilyTasks(
       `SELECT ${TASK_WITH_LIST_COLS}
        FROM tasks t
        JOIN lists l ON l.id = t.list_id
-       WHERE l.user_id IS NULL AND t.owner_id IS NULL AND ${ACTIVE}
+       WHERE l.user_id IS NULL AND ${TODO_LIST} AND t.owner_id IS NULL
+         AND ${ACTIVE}
        ORDER BY l.position ASC, l.id ASC, t.position ASC, t.id ASC`,
     )
     .all(today);
@@ -146,7 +151,8 @@ export function unownedFamilyTaskCount(_user: UserRow, today: string): number {
         `SELECT COUNT(*) AS n
          FROM tasks t
          JOIN lists l ON l.id = t.list_id
-         WHERE l.user_id IS NULL AND t.owner_id IS NULL AND ${ACTIVE}`,
+         WHERE l.user_id IS NULL AND ${TODO_LIST} AND t.owner_id IS NULL
+           AND ${ACTIVE}`,
       )
       .get(today)?.n ?? 0
   );
@@ -157,7 +163,7 @@ export interface OwnerTasks {
   tasks: TaskWithListRow[];
 }
 
-// Active family tasks that someone has picked up, one group per person who
+// Active family to-do tasks that someone has picked up, one group per person who
 // has any (oldest account first), each in list (nav) order.
 export function familyTasksByOwner(
   user: UserRow,
@@ -168,7 +174,8 @@ export function familyTasksByOwner(
       `SELECT ${TASK_WITH_LIST_COLS}
        FROM tasks t
        JOIN lists l ON l.id = t.list_id
-       WHERE l.user_id IS NULL AND t.owner_id IS NOT NULL AND ${ACTIVE}
+       WHERE l.user_id IS NULL AND ${TODO_LIST} AND t.owner_id IS NOT NULL
+         AND ${ACTIVE}
        ORDER BY l.position ASC, l.id ASC, t.position ASC, t.id ASC`,
     )
     .all(today);
@@ -181,28 +188,29 @@ export function familyTasksByOwner(
 }
 
 // The /family badge: everything still needing an owner, i.e. unprocessed
-// family inbox items plus active family tasks with no owner.
+// family inbox items plus active family to-do tasks with no owner.
 export function familyBadgeCount(user: UserRow, today: string): number {
   return familyInboxCount(user) + unownedFamilyTaskCount(user, today);
 }
 
-// Active tasks that are mine (see MY_TASK): my private lists first, then
-// family lists, each in nav order. Powers /me.
+// Active to-do tasks that are mine (see MY_TASK): my private lists first,
+// then family lists, each in nav order; collections are left out. Powers
+// /me.
 export function myTasks(user: UserRow, today: string): TaskWithListRow[] {
   return db
     .query<TaskWithListRow, [number, number, string]>(
       `SELECT ${TASK_WITH_LIST_COLS}
        FROM tasks t
        JOIN lists l ON l.id = t.list_id
-       WHERE ${MY_TASK} AND ${ACTIVE}
+       WHERE ${MY_TASK} AND ${TODO_LIST} AND ${ACTIVE}
        ORDER BY l.user_id IS NULL ASC, l.position ASC, l.id ASC,
                 t.position ASC, t.id ASC`,
     )
     .all(user.id, user.id, today);
 }
 
-// My active tasks (the /me set) that have a due date, soonest first.
-// Powers /due.
+// My active tasks that have a due date, soonest first: the /me set plus
+// collections' tasks (a due date counts on any list). Powers /due.
 export function visibleDueTasks(
   user: UserRow,
   today: string,

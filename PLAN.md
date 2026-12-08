@@ -309,7 +309,7 @@ Each part says which slice built it.
 ### Model — two new ideas plus a users table
 
 1. **Lists and inbox items belong to one person or to the family.** `lists.user_id` and `inbox_items.user_id`, nullable, referencing `users(id)`; empty means family. A task is private or family purely because of the list it's on — tasks have no flag of their own. [done — slice 2]
-2. **A task can have an owner.** `tasks.owner_id`, nullable, one person or nobody. It only matters on family lists; on a private list the owner is implicitly the list's person and the column stays empty. [done — slice 3; see "Owners" below]
+2. **A task can have an owner.** `tasks.owner_id`, nullable, one person or nobody. It only matters on family to-do lists; on a private list the owner is implicitly the list's person, and a collection has no owners (usability round 1), so the column stays empty on both. [done — slice 3; see "Owners" below]
 3. **Users.** `users` table: `email` (unique, lowercased), `name`, `created_at`.
 
 Existing lists and inbox items all become the author's private ones. [done — slice 2; see "Mine vs family" below]
@@ -346,22 +346,24 @@ Existing lists and inbox items all become the author's private ones. [done — s
 - **Email (interim, replaced by slice 4):** until slice 4, every ingested email went to the private inbox of the first allowlisted address, whoever sent it. See "Email" below for what replaced it.
 - **Tests:** `tests/family.test.ts` (as both `OWNER` and `PARTNER`) and `tests/migration.test.ts`.
 
-### Owners [done — slice 3]
+### Owners [done — slice 3; narrowed to to-do lists in usability round 1]
+
+Since usability round 1, slice 1, everything below applies to family **to-do lists** only: a collection (see "Usability round 1") behaves like a private list as far as owners go, and its tasks stay off `/me`, the `/family` owner sections and the family badge. `/due` and the due badge still include collections.
 
 - **Column:** `tasks.owner_id`, nullable, `REFERENCES users(id)`. In `schema.sql` for fresh databases; `migrateTaskOwners` (`src/db/migrations.ts`, run from `src/db/index.ts`) adds it to older ones, no backfill (every existing task is either on a private list, where it stays empty, or starts unowned). `tests/migration.test.ts` runs it on a hand-built pre-slice-3 database. **Before deploying:** copy `data/pipein.db` aside as usual; the migration only adds a column.
-- **The rule "a private list means no owner"** lives in one place: `clearPrivateOwners(listId)` in `src/db/tasks.ts`, one `UPDATE` that empties `owner_id` on that list's tasks if the list is private. Every write that could break the rule calls it afterwards: `createTask` (when given an owner), `setTaskOwner`, and `setListOwner` (in the same transaction). So filing onto a private list drops the owner, switching a list to private clears its tasks' owners, and switching to family leaves them unowned. There is no "move a task to another list" yet; when there is, it must call it too.
+- **The rule "owners only on family to-do lists"** lives in one place: `clearDisallowedOwners(listId)` in `src/db/tasks.ts` (named `clearPrivateOwners` before usability round 1), one `UPDATE` that empties `owner_id` on that list's tasks if the list is private or a collection. Every write that could break the rule calls it afterwards: `createTask` (when given an owner), `setTaskOwner`, `setListOwner` and `setListKind` (each in the same transaction as the list change). So filing onto a private list or a collection drops the owner, switching a list to private or to a collection clears its tasks' owners, and switching to family or to a to-do list leaves them unowned. `takesOwners(list)` in `src/db/lists.ts` is the same rule for a loaded list, used to decide whether to show owner tags and fields. There is no "move a task to another list" yet; when there is, it must call `clearDisallowedOwners` too.
 - **Validation:** an owner field must be empty (nobody) or an existing user's id (`ownerFromForm` in `src/db/users.ts`); anything else is a 400, checked before anything is written.
-- **Process page:** an "owner (family lists only)" dropdown (`owner_id`: "nobody" plus each person by name, default nobody) whenever a family list is among the filing targets. No JavaScript: if the chosen list is private the server drops the owner. Quick-accept is unchanged and makes an unowned task.
-- **Task edit page:** an owner dropdown for a task on a family list. A form without the field (private list) leaves the owner alone.
-- **`POST /tasks/:id/owner`** (`owner_id` = a user id, or empty for nobody; missing is a 400): one-click give, take and release. Plain form POST, 303 back to the Referer (fallback `/family`). On a private list the owner is ignored. Anyone can give any family task to anyone (one family, no roles).
-- **Family list pages** show each task's owner after the title: the name, or a muted "no owner" (also in the HTMX fragments). Private list pages are unchanged.
+- **Process page:** an "owner (family to-do lists only)" dropdown (`owner_id`: "nobody" plus each person by name, default nobody) whenever a family to-do list is among the filing targets. No JavaScript: if the chosen list is private or a collection the server drops the owner. Quick-accept is unchanged and makes an unowned task.
+- **Task edit page:** an owner dropdown for a task on a family to-do list. A form without the field (private list, collection) leaves the owner alone.
+- **`POST /tasks/:id/owner`** (`owner_id` = a user id, or empty for nobody; missing is a 400): one-click give, take and release. Plain form POST, 303 back to the Referer (fallback `/family`). On a private list or a collection the owner is ignored. Anyone can give any family task to anyone (one family, no roles).
+- **Family to-do list pages** show each task's owner after the title: the name, or a muted "no owner" (also in the HTMX fragments). Private list pages and collections show none.
 - **People:** "everyone a task can be given to" is `familyMembers` (every `users` row, oldest account first). Someone removed from the login allowlist keeps their row, so they still appear in owner dropdowns and give buttons.
 - **"Active"** = not done and not snoozed (snooze elapsed counts), the rule `/due` always used. Due date not required except on `/due`.
 - **`/family`** sections 2 and 3: "no owner (N)" lists active unowned family tasks with one "give to <name>" button per person; then one "<name> (N)" group per person who has any active family tasks, each row with "release". Rows reuse `/due`'s cross-list row (tick box, title → edit page, list tag, due badge; no delete), ordered by list (nav order) then position.
 - **Family badge** (sidenav and mobile topbar) = unprocessed family inbox items + active family tasks with no owner (`familyBadgeCount`).
 - **`/me`** ("my tasks" in the sidenav, so in the mobile drawer too): active tasks on my private lists plus active family tasks that are mine or nobody's, grouped by list in nav order (my lists, then family lists marked "family"). Unowned family tasks show a muted "no owner" and a "take it" button; rows tick off like on `/due` and land back on `/me`. No badge.
-- **`/due` and the due badge:** the same set as `/me`, restricted to tasks with a due date. A family task someone else owns no longer shows.
-- **Visibility module:** `familyMembers`, `unownedFamilyTasks`, `unownedFamilyTaskCount`, `familyTasksByOwner`, `familyBadgeCount`, `myTasks` added to `src/db/visible.ts`; `visibleDueTasks` and `nextVisibleDueDate` narrowed. The "mine or nobody's" condition is one SQL fragment (`MY_TASK`) shared by `/me`, `/due` and the due badge.
+- **`/due` and the due badge:** the same set as `/me`, restricted to tasks with a due date, plus collections' tasks with a due date (since usability round 1). A family task someone else owns no longer shows.
+- **Visibility module:** `familyMembers`, `unownedFamilyTasks`, `unownedFamilyTaskCount`, `familyTasksByOwner`, `familyBadgeCount`, `myTasks` added to `src/db/visible.ts`; `visibleDueTasks` and `nextVisibleDueDate` narrowed. The "mine or nobody's" condition is one SQL fragment (`MY_TASK`) shared by `/me`, `/due` and the due badge; "on a to-do list" is another (`TODO_LIST`), used by `myTasks`, `unownedFamilyTasks`, `unownedFamilyTaskCount` and `familyTasksByOwner` (so the family badge too), not by `/due`.
 - **Tests:** `tests/owners.test.ts` (as both `OWNER` and `PARTNER`) and the `migrateTaskOwners` block in `tests/migration.test.ts`.
 
 ### Capture
@@ -395,7 +397,7 @@ Existing lists and inbox items all become the author's private ones. [done — s
 - **My view (`/me`)** — active tasks on my private lists, plus family tasks that are mine or have no owner (the latter marked, with "take it"). `/due` and the sidenav due badge use the same set. [done — slice 3]
 - **Inbox (`/inbox`)** — my private inbox only. [done — slice 2]
 - **Process page** — a private item can be filed to any of my lists or a family list; a family item to family lists only [done — slice 2]. An owner dropdown appears when a family list is among the targets [done — slice 3].
-- **Lists** — sidenav shows my lists, then family lists. Creating a list has a "family" option; `/lists` can switch a list between mine and family [done — slice 2]. Going family leaves its tasks unowned; going private clears owners. Family list pages show every task with its owner; the task edit page has an owner field [done — slice 3].
+- **Lists** — sidenav shows my lists, then family lists. Creating a list has a "family" option; `/lists` can switch a list between mine and family [done — slice 2]. Going family leaves its tasks unowned; going private clears owners. Family list pages show every task with its owner; the task edit page has an owner field [done — slice 3]. Since usability round 1, owners are for family to-do lists only, not collections.
 
 ### Slices (each ships with tests)
 
@@ -415,13 +417,17 @@ Existing lists and inbox items all become the author's private ones. [done — s
 
 Feedback from real use. Two slices, each with tests.
 
-### Slice 1 [TBD] — capture focus, button, to-do lists vs collections
+### Slice 1 [done] — capture focus, button, to-do lists vs collections
 
-- **Capture focus:** the capture box has focus when `/inbox` loads (the page `/` lands on), so "open the app, type" needs no click. Only on `/inbox`: list pages, `/family`, `/me` and `/due` are for reading and ticking. On a phone this opens the keyboard every time; accepted for now. If it gets annoying: a separate bookmarkable `/capture` that focuses, with `/` left alone (not built).
-- **Capture button:** "capture" is a filled button (accent background, white text), so the box is the only outlined white rectangle. The "add task" button on list pages gets the same look. Row actions (delete, release, give to …) stay quiet.
-- **To-do list vs collection:** a list is one or the other. A to-do list is work to get through; a collection is anything else (movies to watch). One flag on the list; existing lists and new lists are to-do lists. Flipped on `/lists` with a button next to "make mine / make family"; collections are labelled there.
-- **One rule:** owners, "my tasks" (`/me`), the family page's "no owner" and per-person sections, and the family badge apply only to to-do lists. Everything else is the same for both kinds: ticking off, due dates, `/due` and its badge, filing inbox items, mine vs family.
-- **Owners on collections:** a task on a collection never has an owner, the same way a task on a private list never has one. Turning a family to-do list into a collection clears its tasks' owners. The single place that rule lives (`clearPrivateOwners` today) grows to cover collections. Owner tags and owner fields are not shown for collections.
+- **Capture focus:** the capture box has `autofocus` on `/inbox` (the page `/` lands on), so "open the app, type" needs no click. Nowhere else: list pages, `/lists`, `/family`, `/me`, `/due`, `/settings` and the process page are for reading and ticking. `Layout` takes a `focusCapture` prop and only `InboxPage` sets it (not derived from `activePath`, because the process page for a private item also highlights inbox). The `/` shortcut in `public/init.js` is unchanged. On a phone this opens the keyboard every time; accepted for now. If it gets annoying: a separate bookmarkable `/capture` that focuses, with `/` left alone (not built).
+- **Capture button:** "capture" and the list page's "add" (task) button carry `class="primary"`: accent background, white text, accent border; hover darkens with `filter: brightness(0.9)` (no new colour variable), `:focus-visible` gets an accent outline. So the box is the only outlined white rectangle. Every other button is unchanged; row actions (delete, release, give to …) stay quiet.
+- **To-do list vs collection:** a list is one or the other. A to-do list is work to get through; a collection is anything else (movies to watch). Column `lists.kind`, `TEXT NOT NULL DEFAULT 'todo' CHECK (kind IN ('todo','collection'))`, in `schema.sql` for fresh databases; `migrateListKind` (`src/db/migrations.ts`, run from `src/db/index.ts` after the others) adds it to older ones, the column's existence being the "already ran" marker. The default makes every existing and new list a to-do list; the create form is unchanged.
+- **Flipping:** each row on `/lists` has "make collection" / "make to-do list" next to "make mine / make family" (`POST /lists/:id/kind`, `to=todo|collection`, same HTMX fragment as the other list actions; anything else is a 400, an unknown list a 404). The list keeps its place. Collections show a small muted "collection" label after their name on `/lists` and in the `<h1>` of their own list page (`.kind-tag`). `setListKind` in `src/db/lists.ts`.
+- **One rule:** owners, "my tasks" (`/me`), the family page's "no owner" and per-person sections, and the family badge apply only to to-do lists. In SQL that is one fragment, `TODO_LIST` in `src/db/visible.ts`, used by `myTasks`, `unownedFamilyTasks`, `unownedFamilyTaskCount` and `familyTasksByOwner` (`familyBadgeCount` goes through `unownedFamilyTaskCount`). Everything else is the same for both kinds: ticking off, due dates, `/due` and its badge (`visibleDueTasks` / `nextVisibleDueDate` unchanged), filing inbox items, mine vs family, reordering, the sidenav.
+- **Owners on collections:** a task on a collection never has an owner, the same way a task on a private list never has one. The single rule grew and was renamed: `clearPrivateOwners` → `clearDisallowedOwners` (clears owners if the list is private *or* a collection), and `setListKind` calls it in the same transaction as the flip, so turning a family to-do list into a collection clears its tasks' owners; turning it back leaves them unowned. An owner posted for a task on a collection is ignored, as for a private list. `takesOwners(list)` (family and to-do) decides where owner tags (list pages and their fragments), the edit page's owner field and the process page's dropdown appear; the dropdown is labelled "owner (family to-do lists only)" and shown only if a family to-do list is among the targets. See "Owners" under Family mode.
+- **Before deploying:** copy `data/pipein.db` aside as usual. The migration only adds a column with a default; nothing is rewritten.
+- **Not verified here:** the button colours and the label styling are CSS only; tests check the classes and markup, not the look. Autofocus is checked as an attribute, not in a browser.
+- **Tests:** `tests/collections.test.ts` (as both `OWNER` and `PARTNER`), the capture focus and primary-button tests in `tests/inbox.test.ts` ("layout chrome"), and the `migrateListKind` block in `tests/migration.test.ts`.
 
 ### Slice 2 [TBD] — satisfying completion
 
@@ -448,13 +454,13 @@ Feedback from real use. Two slices, each with tests.
 | Tech stack & architecture | [done] | Bun + Hono + SQLite + HTMX, deployed behind Apache at `pipein.mrjon.es`. |
 | Data model (concrete) | [done] | SQL schema above. `position` lives on `tasks` as `REAL`. |
 | Project bootstrap | [done] | `package.json`, `tsconfig.json`, `.gitignore`, schema migration, minimal Hono server on port 16916. |
-| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 362 tests, all green. |
+| Integration test harness | [done] | `bun test`, in-process via `app.request`, isolated tempfile DB, real-port smoke test. 388 tests, all green. |
 | Email-forward ingest, Phase A | [done] | `POST /ingest/email`, shared-secret auth (header or query), mailparser-shaped JSON, subject on first line of `raw_content`. |
 | Email-forward ingest, Phase B | [done] | ForwardEmail.net MX + webhook TXT record at Gandi; see `email-ingestion.md`. |
 | HTTPS + Google login | [done] | See "Going public". |
 | Email ingest verification | [done] | ForwardEmail source check + allowed senders (`/settings`). |
 | Family mode | [done] | Design agreed 2026-12-07; four slices, all done: users, mine vs family, owners, email. The `family` TXT record at Gandi is a manual deploy step. |
-| Usability round 1 | [in progress] | Agreed 2026-12-08; two slices: capture focus + button + to-do lists vs collections, then satisfying completion. |
+| Usability round 1 | [in progress] | Agreed 2026-12-08; two slices. Slice 1 (capture focus + button + to-do lists vs collections) done; slice 2 (satisfying completion) TBD. |
 | MVP build | [in progress] | See checklist below. |
 
 ## Open questions

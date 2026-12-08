@@ -13,7 +13,11 @@ export type CaptureTo = "mine" | "family";
 
 // `captureTo` picks which inbox the toggle starts on. Plain radios (styled
 // as a segmented control) so the Enter-to-submit textarea sends them along.
-const CaptureBar: FC<{ captureTo: CaptureTo }> = ({ captureTo }) => (
+// `focus` puts the cursor in the box on load (only /inbox asks for it).
+const CaptureBar: FC<{ captureTo: CaptureTo; focus: boolean }> = ({
+  captureTo,
+  focus,
+}) => (
   <header class="capture-bar">
     <form class="capture global" method="post" action="/inbox">
       <textarea
@@ -21,6 +25,7 @@ const CaptureBar: FC<{ captureTo: CaptureTo }> = ({ captureTo }) => (
         placeholder="capture anything…  (enter to submit)"
         rows={1}
         autocomplete="off"
+        autofocus={focus}
         required
         onkeydown="if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); this.form.requestSubmit(); }"
       ></textarea>
@@ -45,7 +50,9 @@ const CaptureBar: FC<{ captureTo: CaptureTo }> = ({ captureTo }) => (
           <span>family</span>
         </label>
       </fieldset>
-      <button type="submit">capture</button>
+      <button type="submit" class="primary">
+        capture
+      </button>
     </form>
   </header>
 );
@@ -204,15 +211,25 @@ const MobileTopbar: FC<{ activePath: string; user: UserRow }> = ({
 
 // `user` is the logged-in user (c.get("user") in a route handler).
 // `captureTo` defaults to family on /family and to mine everywhere else;
-// family list pages pass "family".
+// family list pages pass "family". `focusCapture` autofocuses the capture
+// box; only /inbox sets it (not via activePath, which the process page
+// shares).
 export const Layout: FC<
   PropsWithChildren<{
     title?: string;
     activePath?: string;
     user: UserRow;
     captureTo?: CaptureTo;
+    focusCapture?: boolean;
   }>
-> = ({ title, activePath = "", user, captureTo, children }) => (
+> = ({
+  title,
+  activePath = "",
+  user,
+  captureTo,
+  focusCapture = false,
+  children,
+}) => (
   <html lang="en">
     <head>
       <meta charset="utf-8" />
@@ -227,6 +244,7 @@ export const Layout: FC<
     <body>
       <CaptureBar
         captureTo={captureTo ?? (activePath === "/family" ? "family" : "mine")}
+        focus={focusCapture}
       />
       <MobileTopbar activePath={activePath} user={user} />
       <div

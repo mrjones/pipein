@@ -1,7 +1,7 @@
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { getInboxItem } from "../db/inbox.ts";
-import { getList } from "../db/lists.ts";
+import { getList, takesOwners } from "../db/lists.ts";
 import {
   createTask,
   deleteTask,
@@ -57,10 +57,11 @@ function redirectBack(c: Context, fallback: string): Response {
   return c.redirect(fallback, 303);
 }
 
-// Family list pages show each task's owner; private ones don't.
+// Family to-do list pages show each task's owner; private lists and
+// collections don't.
 function ownerNamesFor(user: UserRow, listId: number): OwnerNames | null {
   const list = getList(listId);
-  if (!list || list.user_id !== null) return null;
+  if (!list || !takesOwners(list)) return null;
   return ownerNamesOf(familyMembers(user));
 }
 
@@ -190,7 +191,7 @@ tasksRouter.get("/tasks/:id/edit", (c) => {
       task={task}
       list={list}
       origin={origin}
-      members={list.user_id === null ? familyMembers(c.get("user")) : null}
+      members={takesOwners(list) ? familyMembers(c.get("user")) : null}
     />,
   );
 });
@@ -222,8 +223,8 @@ tasksRouter.post("/tasks/:id", async (c) => {
     snooze_until = snoozeRaw;
   }
 
-  // The owner field is only on the form for a family list; without it the
-  // owner is left alone.
+  // The owner field is only on the form for a family to-do list; without
+  // it the owner is left alone.
   const ownerRaw = form.get("owner_id");
   const ownerId =
     ownerRaw === null ? null : ownerFromForm(String(ownerRaw));
@@ -236,7 +237,8 @@ tasksRouter.post("/tasks/:id", async (c) => {
 
 // Gives a task to someone (`owner_id` = their user id) or to nobody
 // (`owner_id` empty), in one click from /family or /me. On a private list
-// the owner is ignored (see clearPrivateOwners). Lands back on the page.
+// or a collection the owner is ignored (see clearDisallowedOwners). Lands
+// back on the page.
 tasksRouter.post("/tasks/:id/owner", async (c) => {
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id)) return c.text("bad id", 400);

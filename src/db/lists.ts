@@ -1,5 +1,10 @@
 import { db } from "./index.ts";
-import { clearPrivateOwners } from "./tasks.ts";
+import { clearDisallowedOwners } from "./tasks.ts";
+
+// A to-do list is work to get through; a collection is anything else
+// (movies to watch). Owners, /me and the family page's owner sections
+// apply to to-do lists only.
+export type ListKind = "todo" | "collection";
 
 export interface ListRow {
   id: number;
@@ -8,9 +13,16 @@ export interface ListRow {
   created_at: string;
   // Whose list it is; null means family.
   user_id: number | null;
+  kind: ListKind;
 }
 
-const COLS = "id, name, position, created_at, user_id";
+const COLS = "id, name, position, created_at, user_id, kind";
+
+// Whether the list's tasks can have owners: family to-do lists only. The
+// same rule in SQL is clearDisallowedOwners (tasks.ts).
+export function takesOwners(list: ListRow): boolean {
+  return list.user_id === null && list.kind === "todo";
+}
 
 // Every list, anyone's. Pages, the sidenav and dropdowns use the per-user
 // queries in visible.ts instead.
@@ -56,7 +68,19 @@ export function setListOwner(id: number, userId: number | null): void {
     db.query<unknown, [number | null, number, number]>(
       "UPDATE lists SET user_id = ?, position = ? WHERE id = ?",
     ).run(userId, nextPosition(), id);
-    clearPrivateOwners(id);
+    clearDisallowedOwners(id);
+  })();
+}
+
+// Makes a list a to-do list or a collection. It keeps its place. Becoming
+// a collection clears its tasks' owners; becoming a to-do list leaves them
+// unowned.
+export function setListKind(id: number, kind: ListKind): void {
+  db.transaction(() => {
+    db.query<unknown, [ListKind, number]>(
+      "UPDATE lists SET kind = ? WHERE id = ?",
+    ).run(kind, id);
+    clearDisallowedOwners(id);
   })();
 }
 

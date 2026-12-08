@@ -6,6 +6,7 @@ import {
   getList,
   renameList,
   reorderLists,
+  setListKind,
   setListOwner,
 } from "../db/lists.ts";
 import { visibleLists } from "../db/visible.ts";
@@ -76,6 +77,20 @@ listsRouter.post("/lists/:id/move", async (c) => {
   if (to !== "mine" && to !== "family") return c.text("bad to", 400);
   const userId = to === "family" ? null : c.get("user").id;
   if (list.user_id !== userId) setListOwner(id, userId);
+  return c.html(fragment(c));
+});
+
+// Makes a list a to-do list (`to=todo`) or a collection
+// (`to=collection`). Becoming a collection clears its tasks' owners.
+listsRouter.post("/lists/:id/kind", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return c.text("bad id", 400);
+  const list = getList(id);
+  if (!list) return c.text("not found", 404);
+  const form = await c.req.formData();
+  const to = String(form.get("to") ?? "");
+  if (to !== "todo" && to !== "collection") return c.text("bad to", 400);
+  if (list.kind !== to) setListKind(id, to);
   return c.html(fragment(c));
 });
 

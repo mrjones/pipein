@@ -105,3 +105,15 @@ export function migrateSenderUsers(
   });
   run();
 }
+
+// Usability round 1, slice 1: each list is a to-do list or a collection
+// (`kind`, 'todo' or 'collection'). The column's default makes every
+// existing list a to-do list, so there is no backfill; its existence is
+// the "already ran" marker.
+export function migrateListKind(db: Database): void {
+  if (hasColumn(db, "lists", "kind")) return;
+  db.exec(
+    "ALTER TABLE lists ADD COLUMN kind TEXT NOT NULL DEFAULT 'todo' " +
+      "CHECK (kind IN ('todo','collection'))",
+  );
+}

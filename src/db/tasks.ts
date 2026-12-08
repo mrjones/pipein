@@ -12,8 +12,8 @@ export interface TaskRow {
   origin_inbox_id: number | null;
   created_at: string;
   snooze_until: string | null;
-  // Who has picked it up; null means nobody. Only ever set on family lists
-  // (see clearPrivateOwners).
+  // Who has picked it up; null means nobody. Only ever set on family to-do
+  // lists (see clearDisallowedOwners).
   owner_id: number | null;
 }
 
@@ -115,7 +115,7 @@ export interface NewTaskOptions {
   originInboxId?: number | null;
   dueDate?: string | null;
   atTop?: boolean;
-  // Ignored (left empty) unless the list is a family list.
+  // Ignored (left empty) unless the list is a family to-do list.
   ownerId?: number | null;
 }
 
@@ -158,33 +158,37 @@ export function createTask(
       options.ownerId ?? null,
     )!;
   if (task.owner_id === null) return task;
-  clearPrivateOwners(listId);
+  clearDisallowedOwners(listId);
   return getTask(task.id)!;
 }
 
-// The owner rule, and the only place it lives: an owner means something
-// only on a family list. On a private list the list's person is the
-// implicit owner and owner_id stays empty. Every write that can put an
-// owner on a private list calls this for the list concerned afterwards:
-// creating a task, setting its owner, and a list going private
-// (setListOwner). A future "move task to another list" must call it too.
-export function clearPrivateOwners(listId: number): void {
+// The owner rule, and the only place it lives in SQL: an owner means
+// something only on a family to-do list. On a private list the list's
+// person is the implicit owner, and a collection has no owners, so
+// owner_id stays empty on both. Every write that can put an owner where it
+// isn't allowed calls this for the list concerned afterwards: creating a
+// task, setting its owner, a list going private (setListOwner) and a list
+// becoming a collection (setListKind). A future "move task to another
+// list" must call it too. takesOwners (lists.ts) is the same rule for a
+// loaded list, for deciding what to show.
+export function clearDisallowedOwners(listId: number): void {
   db.query<unknown, [number, number]>(
     `UPDATE tasks SET owner_id = NULL
      WHERE list_id = ? AND owner_id IS NOT NULL
-       AND (SELECT user_id FROM lists WHERE id = ?) IS NOT NULL`,
+       AND (SELECT user_id IS NOT NULL OR kind <> 'todo'
+            FROM lists WHERE id = ?)`,
   ).run(listId, listId);
 }
 
-// Gives a task to someone, or to nobody with null. On a private list the
-// owner is dropped (see clearPrivateOwners).
+// Gives a task to someone, or to nobody with null. Where owners aren't
+// allowed it is dropped (see clearDisallowedOwners).
 export function setTaskOwner(id: number, ownerId: number | null): void {
   const task = getTask(id);
   if (!task) return;
   db.query<unknown, [number | null, number]>(
     "UPDATE tasks SET owner_id = ? WHERE id = ?",
   ).run(ownerId, id);
-  clearPrivateOwners(task.list_id);
+  clearDisallowedOwners(task.list_id);
 }
 
 // A task plus its list's name and whose list it is, for the cross-list

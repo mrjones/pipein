@@ -11,15 +11,15 @@ function rowState(task: TaskRow, today: string): "done" | "snoozed" | "active" {
   return "active";
 }
 
-// user id -> name, for showing owners. Only passed for family lists:
-// private lists don't show owners.
+// user id -> name, for showing owners. Only passed for family to-do
+// lists: private lists and collections don't show owners.
 export type OwnerNames = Map<number, string>;
 
 export function ownerNamesOf(users: UserRow[]): OwnerNames {
   return new Map(users.map((u) => [u.id, u.name]));
 }
 
-// A task's owner on a family list: the name, or a muted "no owner".
+// A task's owner on a family to-do list: the name, or a muted "no owner".
 const OwnerTag: FC<{ task: TaskRow; ownerNames: OwnerNames }> = ({
   task,
   ownerNames,
@@ -136,7 +136,7 @@ export const TasksFragment: FC<{
   hasDone: boolean;
   hasSnoozed: boolean;
   today: string;
-  // Set for family lists, whose rows show each task's owner.
+  // Set for family to-do lists, whose rows show each task's owner.
   ownerNames: OwnerNames | null;
 }> = ({
   tasks,
@@ -207,7 +207,10 @@ export const ListPage: FC<{
     user={user}
     captureTo={list.user_id === null ? "family" : "mine"}
   >
-    <h1>{list.name}</h1>
+    <h1>
+      {list.name}
+      {list.kind === "collection" && <span class="kind-tag">collection</span>}
+    </h1>
     <form
       class="inline"
       hx-post={`/lists/${list.id}/tasks?show_done=${showDone ? 1 : 0}&show_snoozed=${showSnoozed ? 1 : 0}`}
@@ -223,7 +226,9 @@ export const ListPage: FC<{
         autofocus
         required
       />
-      <button type="submit">add</button>
+      <button type="submit" class="primary">
+        add
+      </button>
     </form>
     <TasksFragment
       listId={list.id}
@@ -356,7 +361,7 @@ export const EditTaskPage: FC<{
   task: TaskRow;
   list: ListRow;
   origin?: InboxItemRow | null;
-  // Who the task can be given to. Only for a task on a family list.
+  // Who the task can be given to. Only for a task on a family to-do list.
   members: UserRow[] | null;
 }> = ({ user, task, list, origin, members }) => (
   <Layout

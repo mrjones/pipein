@@ -1,6 +1,6 @@
 import type { FC } from "hono/jsx";
 import type { InboxItemRow } from "../db/inbox.ts";
-import type { ListRow } from "../db/lists.ts";
+import { type ListRow, takesOwners } from "../db/lists.ts";
 import type { TaskRow, TaskWithListRow } from "../db/tasks.ts";
 import type { UserRow } from "../db/users.ts";
 import type { OwnerTasks, VisibleLists } from "../db/visible.ts";
@@ -94,7 +94,7 @@ export const InboxPage: FC<{
   items: InboxItemRow[];
   lists: VisibleLists;
 }> = ({ user, items, lists }) => (
-  <Layout title="inbox" activePath="/inbox" user={user}>
+  <Layout title="inbox" activePath="/inbox" user={user} focusCapture>
     <h1>inbox</h1>
     <h2>unprocessed ({items.length})</h2>
     {items.length === 0 ? (
@@ -180,7 +180,7 @@ export const ProcessPage: FC<{
   tasks: TaskRow[];
   // Names of the lists `tasks` are on, which needn't be in `lists`.
   listNames: Map<number, string>;
-  // Who a task on a family list can be given to.
+  // Who a task on a family to-do list can be given to.
   members: UserRow[];
 }> = ({ user, item, lists, tasks, listNames, members }) => {
   const family = isFamily(item);
@@ -248,9 +248,9 @@ export const ProcessPage: FC<{
             <span>due date (optional)</span>
             <input type="date" name="due_date" />
           </label>
-          {lists.family.length > 0 && (
+          {lists.family.some(takesOwners) && (
             <label>
-              <span>owner (family lists only)</span>
+              <span>owner (family to-do lists only)</span>
               <OwnerSelect members={members} selected={null} />
             </label>
           )}

@@ -136,6 +136,46 @@ describe("layout chrome", () => {
     );
   });
 
+  // Usability round 1: "open the app, type" needs no click, but only on
+  // /inbox (the page / lands on); other pages are for reading and ticking.
+  test("the capture box has autofocus on /inbox and nowhere else", async () => {
+    const captureBox = (html: string) =>
+      html.match(/<textarea name="raw_content"[^>]*>/)?.[0] ?? "";
+    expect(captureBox(await (await get("/inbox")).text())).toContain(
+      "autofocus",
+    );
+    const list = createList("Errands");
+    await postForm("/inbox", { raw_content: "party next week" });
+    const itemId = listInboxItems("unprocessed")[0]!.id;
+    for (const path of [
+      "/family",
+      "/me",
+      "/due",
+      `/lists/${list.id}`,
+      "/lists",
+      "/settings",
+      `/inbox/${itemId}`,
+    ]) {
+      const box = captureBox(await (await get(path)).text());
+      expect(box).toContain('name="raw_content"');
+      expect(box).not.toContain("autofocus");
+    }
+  });
+
+  test("the capture button and a list page's add button are primary buttons", async () => {
+    const inbox = await (await get("/inbox")).text();
+    expect(inbox).toMatch(
+      /<form class="capture global"[\s\S]*?<button type="submit" class="primary">capture<\/button>/,
+    );
+    const list = createList("Errands");
+    const page = await (await get(`/lists/${list.id}`)).text();
+    expect(page).toContain('<button type="submit" class="primary">add</button>');
+    const css = await (await get("/static/style.css")).text();
+    expect(css).toContain("button.primary {");
+    expect(css).toContain("button.primary:hover");
+    expect(css).toContain("button.primary:focus-visible");
+  });
+
   test("capture redirects back to the page that submitted", async () => {
     const res = await request("/inbox", {
       method: "POST",

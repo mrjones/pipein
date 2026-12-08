@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import {
+  migrateListKind,
   migrateMineVsFamily,
   migrateSenderUsers,
   migrateTaskOwners,
@@ -403,5 +404,78 @@ describe("migrateSenderUsers", () => {
       )
       .all();
     expect(fk).toContainEqual({ table: "users", from: "user_id" });
+  });
+});
+
+// The schema as it was just before usability round 1, slice 1: lists with
+// no kind. This is what the production database looks like when
+// migrateListKind first runs.
+function preListKindDb(): Database {
+  const db = preSenderUsersDb();
+  migrateSenderUsers(db, OWNER);
+  return db;
+}
+
+// Read with a fresh statement, for the same reason as tasksNow.
+function listsNow(db: Database): Record<string, unknown>[] {
+  return db.prepare("SELECT * FROM lists ORDER BY id").all() as Record<
+    string,
+    unknown
+  >[];
+}
+
+function hasKind(db: Database): boolean {
+  return (
+    db
+      .query("SELECT 1 FROM pragma_table_info('lists') WHERE name = 'kind'")
+      .get() !== null
+  );
+}
+
+describe("migrateListKind", () => {
+  test("makes every existing list a to-do list and changes nothing else", () => {
+    const db = preListKindDb();
+    expect(hasKind(db)).toBe(false);
+    const before = snapshot(db);
+    const listsBefore = listsNow(db);
+    expect(listsBefore).toHaveLength(3);
+    migrateListKind(db);
+    expect(hasKind(db)).toBe(true);
+    const lists = listsNow(db);
+    expect(lists.map((l) => l.kind)).toEqual(["todo", "todo", "todo"]);
+    expect(lists.map(({ kind: _, ...rest }) => rest)).toEqual(listsBefore);
+    const after = snapshot(db);
+    expect(after.users).toEqual(before.users);
+    expect(after.inbox).toEqual(before.inbox);
+    expect(tasksNow(db)).toEqual(before.tasks as Record<string, unknown>[]);
+  });
+
+  test("new lists default to to-do lists; only the two kinds are allowed", () => {
+    const db = preListKindDb();
+    migrateListKind(db);
+    db.exec("INSERT INTO lists (name, position) VALUES ('New', 4)");
+    expect(listsNow(db)[3]!.kind).toBe("todo");
+    db.exec("UPDATE lists SET kind = 'collection' WHERE id = 4");
+    expect(() => db.exec("UPDATE lists SET kind = 'other' WHERE id = 4")).toThrow();
+    expect(() => db.exec("UPDATE lists SET kind = NULL WHERE id = 4")).toThrow();
+  });
+
+  test("running it a second time changes nothing", () => {
+    const db = preListKindDb();
+    migrateListKind(db);
+    db.exec("UPDATE lists SET kind = 'collection' WHERE id = 2");
+    const once = listsNow(db);
+    migrateListKind(db);
+    expect(listsNow(db)).toEqual(once);
+    expect(once[1]!.kind).toBe("collection");
+  });
+
+  test("the app's own database has the column, NOT NULL with a to-do default", () => {
+    const col = appDb
+      .query<{ notnull: number; dflt_value: string }, []>(
+        "SELECT \"notnull\", dflt_value FROM pragma_table_info('lists') WHERE name = 'kind'",
+      )
+      .get();
+    expect(col).toEqual({ notnull: 1, dflt_value: "'todo'" });
   });
 });

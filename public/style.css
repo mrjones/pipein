@@ -958,3 +958,31 @@ section.my-list h2 .family-tag {
   font-weight: normal;
   color: var(--muted);
 }
+
+/* ---------- Usability round 1 ---------- */
+
+/* The main action on a form (capture, add task): filled, so the text box
+   next to it is the only outlined white rectangle. */
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+button.primary:hover {
+  background: var(--accent);
+  filter: brightness(0.9);
+}
+button.primary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* "collection" next to a collection's name on /lists and its list page. */
+.kind-tag {
+  margin-left: 0.5rem;
+  font-size: 0.75rem;
+  font-weight: normal;
+  letter-spacing: normal;
+  color: var(--muted);
+}
+h1 .kind-tag { vertical-align: middle; }

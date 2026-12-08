@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { firstAllowedEmail } from "../auth/config.ts";
 import {
+  migrateListKind,
   migrateMineVsFamily,
   migrateSenderUsers,
   migrateTaskOwners,
@@ -61,3 +62,7 @@ migrateTaskOwners(db);
 // addresses go to the first allowlisted address; throws if there are some
 // and no allowlist. See src/db/migrations.ts.
 migrateSenderUsers(db, firstAllowedEmail());
+
+// Migration: lists gain kind, to-do list or collection (usability round 1,
+// slice 1). Every existing list becomes a to-do list.
+migrateListKind(db);

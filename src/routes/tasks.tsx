@@ -5,8 +5,9 @@ import { getList, takesOwners } from "../db/lists.ts";
 import {
   createTask,
   deleteTask,
+  doneTasksForList,
   getTask,
-  hasDoneTasks,
+  hasOlderDoneTasks,
   hasSnoozedTasks,
   reorderTasks,
   setTaskOwner,
@@ -15,7 +16,12 @@ import {
   updateTask,
 } from "../db/tasks.ts";
 import { ownerFromForm, type UserRow } from "../db/users.ts";
-import { familyMembers, myTasks, visibleDueTasks } from "../db/visible.ts";
+import {
+  familyMembers,
+  myDoneThisWeek,
+  myTasks,
+  visibleDueTasks,
+} from "../db/visible.ts";
 import {
   DuePage,
   EditTaskPage,
@@ -23,6 +29,7 @@ import {
   MyTasksPage,
   type OwnerNames,
   ownerNamesOf,
+  TASKS_AREA_ID,
   TasksFragment,
 } from "../views/tasks.tsx";
 
@@ -42,6 +49,13 @@ function todayIso(): string {
 
 function isHxRequest(c: Context): boolean {
   return c.req.header("HX-Request") === "true";
+}
+
+// An HTMX request from a list page, which swaps #tasks-area with the
+// fragment. /me's tick buttons target their own area and get the usual
+// redirect back, which HTMX follows and picks the area out of.
+function isTasksAreaRequest(c: Context): boolean {
+  return isHxRequest(c) && c.req.header("HX-Target") === TASKS_AREA_ID;
 }
 
 function redirectBack(c: Context, fallback: string): Response {
@@ -75,14 +89,11 @@ function renderTasksFragment(
   return (
     <TasksFragment
       listId={listId}
-      tasks={tasksForList(listId, {
-        includeDone: showDone,
-        includeSnoozed: showSnoozed,
-        today,
-      })}
+      tasks={tasksForList(listId, { includeSnoozed: showSnoozed, today })}
+      doneTasks={doneTasksForList(listId, showDone)}
       showDone={showDone}
       showSnoozed={showSnoozed}
-      hasDone={hasDoneTasks(listId)}
+      hasOlderDone={hasOlderDoneTasks(listId)}
       hasSnoozed={hasSnoozedTasks(listId, today)}
       today={today}
       ownerNames={ownerNamesFor(c.get("user"), listId)}
@@ -106,7 +117,12 @@ tasksRouter.get("/me", (c) => {
   const today = todayIso();
   const user = c.get("user");
   return c.html(
-    <MyTasksPage user={user} tasks={myTasks(user, today)} today={today} />,
+    <MyTasksPage
+      user={user}
+      tasks={myTasks(user, today)}
+      doneTasks={myDoneThisWeek(user)}
+      today={today}
+    />,
   );
 });
 
@@ -122,14 +138,11 @@ tasksRouter.get("/lists/:id", (c) => {
     <ListPage
       user={c.get("user")}
       list={list}
-      tasks={tasksForList(id, {
-        includeDone: showDone,
-        includeSnoozed: showSnoozed,
-        today,
-      })}
+      tasks={tasksForList(id, { includeSnoozed: showSnoozed, today })}
+      doneTasks={doneTasksForList(id, showDone)}
       showDone={showDone}
       showSnoozed={showSnoozed}
-      hasDone={hasDoneTasks(id)}
+      hasOlderDone={hasOlderDoneTasks(id)}
       hasSnoozed={hasSnoozedTasks(id, today)}
       today={today}
       ownerNames={ownerNamesFor(c.get("user"), id)}
@@ -166,8 +179,8 @@ tasksRouter.post("/tasks/:id/toggle", (c) => {
   if (!Number.isInteger(id)) return c.text("bad id", 400);
   const task = getTask(id);
   if (!task) return c.text("not found", 404);
-  toggleDone(id);
-  if (isHxRequest(c)) {
+  toggleDone(id, c.get("user").id);
+  if (isTasksAreaRequest(c)) {
     const showDone = showDoneFromQuery(c.req.query("show_done"));
     const showSnoozed = showSnoozedFromQuery(c.req.query("show_snoozed"));
     return c.html(renderTasksFragment(c, task.list_id, showDone, showSnoozed));

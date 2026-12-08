@@ -117,3 +117,23 @@ export function migrateListKind(db: Database): void {
       "CHECK (kind IN ('todo','collection'))",
   );
 }
+
+// Usability round 1, slice 2: tasks record who ticked them off (`done_by`).
+// Tasks already done are attributed as well as we can: on a private list
+// to the list's person, on a family list to the task's owner if it had
+// one, otherwise to nobody. The column's existence is the "already ran"
+// marker, so a later empty done_by is left alone.
+export function migrateDoneBy(db: Database): void {
+  if (hasColumn(db, "tasks", "done_by")) return;
+  const run = db.transaction(() => {
+    db.exec("ALTER TABLE tasks ADD COLUMN done_by INTEGER REFERENCES users(id)");
+    db.exec(
+      `UPDATE tasks
+       SET done_by = COALESCE(
+         (SELECT user_id FROM lists WHERE lists.id = tasks.list_id),
+         owner_id)
+       WHERE done = 1`,
+    );
+  });
+  run();
+}

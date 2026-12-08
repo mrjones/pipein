@@ -56,7 +56,11 @@ CREATE TABLE IF NOT EXISTS tasks (
   -- lists (on a private list the list's person is the implicit owner; a
   -- collection has no owners). Added to older databases by
   -- migrateTaskOwners (src/db/migrations.ts).
-  owner_id         INTEGER REFERENCES users(id)
+  owner_id         INTEGER REFERENCES users(id),
+  -- Who ticked it off; empty while not done (and for some tasks done
+  -- before it was recorded). Added to older databases by migrateDoneBy
+  -- (src/db/migrations.ts).
+  done_by          INTEGER REFERENCES users(id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_list   ON tasks(list_id, position);

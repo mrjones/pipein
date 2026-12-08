@@ -52,6 +52,31 @@
     capture.focus();
   });
 
+  // The tick flourish: clicking a not-yet-done task's tick box marks its
+  // row "ticking" at once, so the CSS fills the circle and strikes the
+  // title before the server answers. Delegated, so rows from HTMX swaps
+  // need no rebinding; capture phase, so it runs first. Nothing waits on
+  // it: the request (HTMX or plain form) goes out as before.
+  document.addEventListener(
+    "click",
+    function (e) {
+      const check = e.target instanceof Element && e.target.closest(".check");
+      if (!check) return;
+      const row = check.closest("li.task");
+      if (!row || row.classList.contains("done")) return;
+      row.classList.add("ticking");
+    },
+    true,
+  );
+  // If an HTMX tick fails, nothing replaces the row: take the flourish
+  // back off so it doesn't look done.
+  document.body.addEventListener("htmx:afterRequest", function (e) {
+    if (e.detail.successful) return;
+    document.querySelectorAll("li.task.ticking").forEach(function (row) {
+      row.classList.remove("ticking");
+    });
+  });
+
   document.addEventListener("DOMContentLoaded", function () {
     initSortable();
   });

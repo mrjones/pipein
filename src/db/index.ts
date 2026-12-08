@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { firstAllowedEmail } from "../auth/config.ts";
 import {
+  migrateDoneBy,
   migrateListKind,
   migrateMineVsFamily,
   migrateSenderUsers,
@@ -66,3 +67,8 @@ migrateSenderUsers(db, firstAllowedEmail());
 // Migration: lists gain kind, to-do list or collection (usability round 1,
 // slice 1). Every existing list becomes a to-do list.
 migrateListKind(db);
+
+// Migration: tasks gain done_by, who ticked them off (usability round 1,
+// slice 2). Tasks already done go to the list's person, or on a family
+// list to the task's owner. See src/db/migrations.ts.
+migrateDoneBy(db);

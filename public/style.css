@@ -459,11 +459,6 @@ ul.tasks li.task .check {
   line-height: 1;
   color: var(--muted);
 }
-ul.tasks li.task.done .check {
-  color: var(--accent);
-  border-color: var(--accent);
-}
-
 ul.tasks li.task .title {
   flex: 1;
   color: inherit;
@@ -471,11 +466,6 @@ ul.tasks li.task .title {
 }
 ul.tasks li.task .title:hover {
   color: var(--accent);
-}
-
-ul.tasks li.task.done .title {
-  color: var(--muted);
-  text-decoration: line-through;
 }
 
 ul.tasks li.task .due {
@@ -986,3 +976,81 @@ button.primary:focus-visible {
   color: var(--muted);
 }
 h1 .kind-tag { vertical-align: middle; }
+
+/* ---------- Usability round 1, slice 2: satisfying completion ---------- */
+
+/* "done this week" / "completed" under a list's active tasks, and on /me.
+   Done rows can't be dragged; the spacer keeps their tick boxes in line
+   with the active rows' (where the drag handle is). */
+section.done-tasks,
+section.done-this-week { margin: 1.5rem 0 0; }
+ul.tasks li.task .drag-space {
+  flex: 0 0 auto;
+  width: 1.4rem;
+}
+ul.tasks li.task .done-by {
+  flex: 0 0 auto;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+/* The tick flourish. init.js adds .ticking to a row the moment its tick
+   box is clicked, before the server answers; a done row from the server
+   looks the same as where the flourish ends (filled check, title struck
+   through and muted), so the swap doesn't flicker. Only transform and
+   opacity animate; the rest is a one-off colour change, no layout. The
+   check is always there, invisible until the row is done or ticking. */
+:is(ul.tasks, ul.due-list) li.task .check { position: relative; }
+:is(ul.tasks, ul.due-list) li.task .check::after {
+  content: "✓";
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+:is(ul.tasks, ul.due-list) li.task:is(.done, .ticking) .check {
+  color: transparent;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+:is(ul.tasks, ul.due-list) li.task:is(.done, .ticking) .check::after {
+  opacity: 1;
+}
+:is(ul.tasks, ul.due-list) li.task.ticking .check {
+  animation: tick-pop 200ms ease-out;
+}
+:is(ul.tasks, ul.due-list) li.task:is(.done, .ticking) .title {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+@keyframes tick-pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.25); }
+  100% { transform: scale(1); }
+}
+
+/* The move. Ticking on a list page or /me swaps with a view transition
+   (HTMX's transition:true); each row has its own view-transition-name, so
+   rows slide to their new place and nothing else moves. The root isn't
+   captured, so the page doesn't cross-fade, and the overlay lets clicks
+   through, so the page stays usable while it plays. */
+:root { view-transition-name: none; }
+::view-transition { pointer-events: none; }
+::view-transition-group(*) { animation-duration: 200ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  :is(ul.tasks, ul.due-list) li.task .check,
+  :is(ul.tasks, ul.due-list) li.task .check::after {
+    animation: none;
+    transition: none;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}

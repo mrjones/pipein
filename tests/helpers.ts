@@ -21,6 +21,15 @@ export function resetDb(): void {
   );
 }
 
+// Moves a done task's done_at `days` days into the past, to test the
+// "done this week" window (done_at is UTC datetime('now') text).
+export function backdateDone(taskId: number, days: number): void {
+  db.query("UPDATE tasks SET done_at = datetime('now', ?) WHERE id = ?").run(
+    `-${days} days`,
+    taskId,
+  );
+}
+
 // Makes `address` one of `userEmail`'s email senders, creating the user if
 // needed (which also adds their login address, as in production).
 export function addSenderFor(userEmail: string, address: string): void {

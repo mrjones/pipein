@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import {
+  migrateDoneBy,
   migrateListKind,
   migrateMineVsFamily,
   migrateSenderUsers,
@@ -477,5 +478,88 @@ describe("migrateListKind", () => {
       )
       .get();
     expect(col).toEqual({ notnull: 1, dflt_value: "'todo'" });
+  });
+});
+
+// The schema as it was just before usability round 1, slice 2: tasks with
+// no done_by. On top of the earlier rows (milk and report not done on the
+// author's lists, eggs done on the family list with no owner): a done task
+// on a private list, a done family task with an owner, and a not-done
+// family task with one.
+function preDoneByDb(): Database {
+  const db = preListKindDb();
+  migrateListKind(db);
+  db.exec(`
+    INSERT INTO tasks (list_id, title, position, done, done_at)
+      VALUES (1, 'bank', 2, 1, datetime('now'));
+    INSERT INTO tasks (list_id, title, position, done, done_at, owner_id)
+      VALUES (3, 'bread', 2, 1, datetime('now'), 2);
+    INSERT INTO tasks (list_id, title, position, owner_id)
+      VALUES (3, 'butter', 3, 2);
+  `);
+  return db;
+}
+
+function hasDoneBy(db: Database): boolean {
+  return (
+    db
+      .query("SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'done_by'")
+      .get() !== null
+  );
+}
+
+describe("migrateDoneBy", () => {
+  test("attributes done tasks: private list to its person, family to the owner, else nobody", () => {
+    const db = preDoneByDb();
+    expect(hasDoneBy(db)).toBe(false);
+    const before = snapshot(db);
+    const tasksBefore = tasksNow(db);
+    migrateDoneBy(db);
+    expect(hasDoneBy(db)).toBe(true);
+    const tasks = tasksNow(db);
+    expect(tasks.map((t) => [t.title, t.done_by])).toEqual([
+      ["milk", null], // not done
+      ["report", null], // not done
+      ["eggs", null], // done, family, no owner
+      ["bank", 1], // done, the author's list
+      ["bread", 2], // done, family, owned by partner
+      ["butter", null], // not done, though owned
+    ]);
+    expect(tasks.map(({ done_by: _, ...rest }) => rest)).toEqual(tasksBefore);
+    const after = snapshot(db);
+    expect(after.users).toEqual(before.users);
+    expect(after.lists).toEqual(before.lists);
+    expect(after.inbox).toEqual(before.inbox);
+  });
+
+  test("running it a second time changes nothing", () => {
+    const db = preDoneByDb();
+    migrateDoneBy(db);
+    // Ticked by the partner after the migration, and an attribution cleared.
+    db.exec("UPDATE tasks SET done = 1, done_by = 2 WHERE id = 1");
+    db.exec("UPDATE tasks SET done_by = NULL WHERE id = 4");
+    const once = tasksNow(db);
+    migrateDoneBy(db);
+    expect(tasksNow(db)).toEqual(once);
+    expect(once[0]!.done_by).toBe(2);
+    expect(once[3]!.done_by).toBeNull();
+  });
+
+  test("the added column refuses a user that doesn't exist", () => {
+    const db = preDoneByDb();
+    migrateDoneBy(db);
+    expect(() =>
+      db.exec("UPDATE tasks SET done_by = 999 WHERE id = 3"),
+    ).toThrow();
+  });
+
+  test("the app's own database has the column, with a foreign key to users", () => {
+    expect(hasDoneBy(appDb)).toBe(true);
+    const fk = appDb
+      .query<{ table: string; from: string }, []>(
+        "SELECT \"table\", \"from\" FROM pragma_foreign_key_list('tasks')",
+      )
+      .all();
+    expect(fk).toContainEqual({ table: "users", from: "done_by" });
   });
 });

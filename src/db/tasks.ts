@@ -15,18 +15,43 @@ export interface TaskRow {
   // Who has picked it up; null means nobody. Only ever set on family to-do
   // lists (see clearDisallowedOwners).
   owner_id: number | null;
+  // Who ticked it off; null while not done.
+  done_by: number | null;
 }
 
 const COLS =
-  "id, list_id, title, description, due_date, done, done_at, position, origin_inbox_id, created_at, snooze_until, owner_id";
+  "id, list_id, title, description, due_date, done, done_at, position, origin_inbox_id, created_at, snooze_until, owner_id, done_by";
 
-export function hasDoneTasks(listId: number): boolean {
+// "Done this week": ticked off within the last 7×24 hours, rolling, so it
+// never empties on a Monday. done_at is UTC datetime('now') text, which
+// compares as text. The one definition of the window, for list pages and
+// /me; queries using it call the tasks table `t`. False, not NULL, for a
+// done task with no done_at.
+export const DONE_THIS_WEEK = `(t.done = 1 AND t.done_at IS NOT NULL
+  AND t.done_at >= datetime('now', '-7 days'))`;
+
+// Whether the list has tasks completed before this week, which only
+// "show completed" lists.
+export function hasOlderDoneTasks(listId: number): boolean {
   const row = db
     .query<{ n: number }, [number]>(
-      "SELECT COUNT(*) AS n FROM tasks WHERE list_id = ? AND done = 1",
+      `SELECT COUNT(*) AS n FROM tasks t
+       WHERE t.list_id = ? AND t.done = 1 AND NOT ${DONE_THIS_WEEK}`,
     )
     .get(listId);
   return (row?.n ?? 0) > 0;
+}
+
+// A list's completed tasks, newest first: this week's, or with `all`
+// every one ever completed ("show completed").
+export function doneTasksForList(listId: number, all: boolean): TaskRow[] {
+  return db
+    .query<TaskRow, [number]>(
+      `SELECT ${COLS} FROM tasks t
+       WHERE t.list_id = ? AND ${all ? "t.done = 1" : DONE_THIS_WEEK}
+       ORDER BY t.done_at DESC, t.position ASC, t.id ASC`,
+    )
+    .all(listId);
 }
 
 export function hasSnoozedTasks(listId: number, today: string): boolean {
@@ -40,15 +65,14 @@ export function hasSnoozedTasks(listId: number, today: string): boolean {
 
 export interface TasksForListOptions {
   includeSnoozed?: boolean;
-  includeDone?: boolean;
   today?: string;
 }
 
-// Returns tasks in three logical sections, concatenated:
+// Returns a list's not-done tasks in two logical sections, concatenated:
 //   1. active   (done=0, snooze elapsed or null), ordered by position
 //   2. snoozed  (done=0, snooze_until in future), ordered by snooze_until ASC
-//   3. done     (done=1), ordered by done_at DESC
-// Sections 2 and 3 are gated by the includeSnoozed/includeDone flags.
+// Section 2 is gated by the includeSnoozed flag. Done tasks come from
+// doneTasksForList.
 //
 // `today` is the YYYY-MM-DD string used as the boundary for snooze. When
 // `includeSnoozed` is omitted/true the snooze filter is inert anyway (we
@@ -59,7 +83,6 @@ export function tasksForList(
   options: TasksForListOptions = {},
 ): TaskRow[] {
   const includeSnoozed = options.includeSnoozed ?? true;
-  const includeDone = options.includeDone ?? false;
   const today = options.today ?? "9999-12-31";
 
   const out: TaskRow[] = [];
@@ -85,18 +108,6 @@ export function tasksForList(
            ORDER BY snooze_until ASC, position ASC, id ASC`,
         )
         .all(listId, today),
-    );
-  }
-
-  if (includeDone) {
-    out.push(
-      ...db
-        .query<TaskRow, [number]>(
-          `SELECT ${COLS} FROM tasks
-           WHERE list_id = ? AND done = 1
-           ORDER BY done_at DESC, position ASC, id ASC`,
-        )
-        .all(listId),
     );
   }
 
@@ -199,13 +210,15 @@ export interface TaskWithListRow extends TaskRow {
   list_user_id: number | null;
 }
 
-export function toggleDone(id: number): void {
-  db.query<unknown, [number]>(
+// Ticks a task off as `userId`, or unticks it (clearing when and by whom).
+export function toggleDone(id: number, userId: number): void {
+  db.query<unknown, [number, number]>(
     `UPDATE tasks
      SET done = 1 - done,
-         done_at = CASE WHEN done = 0 THEN datetime('now') ELSE NULL END
+         done_at = CASE WHEN done = 0 THEN datetime('now') ELSE NULL END,
+         done_by = CASE WHEN done = 0 THEN ? ELSE NULL END
      WHERE id = ?`,
-  ).run(id);
+  ).run(userId, id);
 }
 
 export function deleteTask(id: number): void {

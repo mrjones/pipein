@@ -1,7 +1,7 @@
 import { db } from "./index.ts";
 import type { InboxItemRow } from "./inbox.ts";
 import type { ListRow } from "./lists.ts";
-import type { TaskWithListRow } from "./tasks.ts";
+import { DONE_THIS_WEEK, type TaskWithListRow } from "./tasks.ts";
 import { allUsers, type UserRow } from "./users.ts";
 
 // What a user sees: every query behind a page, the sidenav, a dropdown or a
@@ -22,7 +22,8 @@ const INBOX_COLS =
 // `tasks t` to `lists l`.
 const TASK_WITH_LIST_COLS = `t.id, t.list_id, t.title, t.description,
   t.due_date, t.done, t.done_at, t.position, t.origin_inbox_id, t.created_at,
-  t.snooze_until, t.owner_id, l.name AS list_name, l.user_id AS list_user_id`;
+  t.snooze_until, t.owner_id, t.done_by, l.name AS list_name,
+  l.user_id AS list_user_id`;
 
 // Not done and not snoozed; binds `today`. The rule /due has always used.
 const ACTIVE = "t.done = 0 AND (t.snooze_until IS NULL OR t.snooze_until <= ?)";
@@ -207,6 +208,21 @@ export function myTasks(user: UserRow, today: string): TaskWithListRow[] {
                 t.position ASC, t.id ASC`,
     )
     .all(user.id, user.id, today);
+}
+
+// To-do tasks I ticked off this week (see DONE_THIS_WEEK), across lists,
+// newest first: /me's "done this week". Who ticked it is what counts, so a
+// family task shows only for that person, whoever owned it.
+export function myDoneThisWeek(user: UserRow): TaskWithListRow[] {
+  return db
+    .query<TaskWithListRow, [number]>(
+      `SELECT ${TASK_WITH_LIST_COLS}
+       FROM tasks t
+       JOIN lists l ON l.id = t.list_id
+       WHERE t.done_by = ? AND ${TODO_LIST} AND ${DONE_THIS_WEEK}
+       ORDER BY t.done_at DESC, t.id DESC`,
+    )
+    .all(user.id);
 }
 
 // My active tasks that have a due date, soonest first: the /me set plus

@@ -285,7 +285,7 @@ describe("a family collection's tasks have no owners and stay off the owner view
 
     const res = await requestAs(OWNER, `/tasks/${other.id}/toggle`, {
       method: "POST",
-      headers: { "HX-Request": "true" },
+      headers: { "HX-Request": "true", "HX-Target": "tasks-area" },
     });
     const fragment = await res.text();
     expect(fragment).toContain("Wingspan");

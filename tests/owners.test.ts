@@ -76,7 +76,9 @@ function section(html: string, cls: string): string {
 function row(html: string, taskId: number): string {
   return (
     html.match(
-      new RegExp(`<li class="task[^"]*" data-id="${taskId}">[\\s\\S]*?</li>`),
+      new RegExp(
+        `<li class="task[^"]*" data-id="${taskId}"[^>]*>[\\s\\S]*?</li>`,
+      ),
     )?.[0] ?? ""
   );
 }
@@ -389,7 +391,7 @@ describe("list pages show owners on family lists only", () => {
     const other = createTask(fam.id, "eggs");
     const res = await requestAs(OWNER, `/tasks/${other.id}/toggle`, {
       method: "POST",
-      headers: { "HX-Request": "true" },
+      headers: { "HX-Request": "true", "HX-Target": "tasks-area" },
     });
     const html = await res.text();
     expect(row(html, owned.id)).toContain('<span class="owner">Sam</span>');
@@ -657,10 +659,14 @@ describe("/me", () => {
       snooze_until: FUTURE,
     });
     createTask(mine.id, "active thing");
+    // The done one is under "done this week" (tests/completion.test.ts),
+    // not with the active tasks.
     const html = main(await getTextAs(OWNER, "/me"));
-    expect(html).toContain("active thing");
-    expect(html).not.toContain("done thing");
+    const active = section(html, "my-list");
+    expect(active).toContain("active thing");
+    expect(active).not.toContain("done thing");
     expect(html).not.toContain("snoozed thing");
+    expect(section(html, "done-this-week")).toContain("done thing");
   });
 
   test("tasks can be ticked off from here", async () => {
@@ -673,7 +679,9 @@ describe("/me", () => {
     const res = await postWithReferer(OWNER, `/tasks/${task.id}/toggle`, "/me", {});
     expect(res.headers.get("location")).toBe("/me");
     expect(getTask(task.id)!.done).toBe(1);
-    expect(main(await getTextAs(OWNER, "/me"))).not.toContain("milk");
+    const after = main(await getTextAs(OWNER, "/me"));
+    expect(section(after, "my-list")).not.toContain("milk");
+    expect(section(after, "done-this-week")).toContain("milk");
   });
 
   test("says so when there's nothing", async () => {

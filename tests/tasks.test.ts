@@ -86,7 +86,10 @@ describe("POST /tasks/:id/toggle", () => {
     expect(task.done_at).toBeNull();
   });
 
-  test("done tasks are hidden by default but visible with show_done=1", async () => {
+  // Usability round 1, slice 2: a task done this week stays on the page
+  // under "done this week"; "show completed" is only for older ones (see
+  // tests/completion.test.ts).
+  test("a task done just now moves to 'done this week', and needs no 'show completed'", async () => {
     await postForm(`/lists/${listId}/tasks`, { title: "still-todo" });
     await postForm(`/lists/${listId}/tasks`, { title: "already-done" });
     const finished = tasksForList(listId).find(
@@ -94,17 +97,19 @@ describe("POST /tasks/:id/toggle", () => {
     )!;
     await postForm(`/tasks/${finished.id}/toggle`);
 
-    const hidden = await (await get(`/lists/${listId}`)).text();
-    expect(hidden).toContain("still-todo");
-    expect(hidden).not.toContain("already-done");
-    expect(hidden).toContain("show completed");
+    const html = await (await get(`/lists/${listId}`)).text();
+    const doneSection =
+      html.match(/<section class="done-tasks">[\s\S]*?<\/section>/)?.[0] ?? "";
+    expect(doneSection).toContain("done this week (1)");
+    expect(doneSection).toContain("already-done");
+    expect(doneSection).not.toContain("still-todo");
+    expect(html.indexOf("still-todo")).toBeLessThan(html.indexOf("already-done"));
+    expect(html).not.toContain("show completed");
 
-    const shown = await (
-      await get(`/lists/${listId}?show_done=1`)
-    ).text();
-    expect(shown).toContain("still-todo");
+    const shown = await (await get(`/lists/${listId}?show_done=1`)).text();
+    expect(shown).toContain("completed (1)");
     expect(shown).toContain("already-done");
-    expect(shown).toContain("hide completed");
+    expect(shown).toContain("hide older");
   });
 });
 
@@ -215,7 +220,7 @@ describe("task row markup", () => {
     const id = tasksForList(listId)[0]!.id;
     const res = await request(`/tasks/${id}/toggle`, {
       method: "POST",
-      headers: { "HX-Request": "true" },
+      headers: { "HX-Request": "true", "HX-Target": "tasks-area" },
     });
     const html = await res.text();
     expect(html).toContain('id="tasks-area"');

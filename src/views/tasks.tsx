@@ -11,6 +11,25 @@ function rowState(task: TaskRow, today: string): "done" | "snoozed" | "active" {
   return "active";
 }
 
+// The list page's swappable area: ticking, adding and deleting swap it
+// with a fresh fragment. The tick route answers HTMX requests aimed at it
+// with the fragment.
+export const TASKS_AREA_ID = "tasks-area";
+
+// /me's swappable area: its tick buttons swap it with the same area picked
+// out of the page they're redirected back to.
+const MY_TASKS_AREA_ID = "my-tasks";
+
+// Ticking and unticking swap with a view transition, so a row slides
+// between the active tasks and "done this week" instead of jumping.
+const TICK_SWAP = "outerHTML transition:true";
+
+// Each row's name for view transitions: stable and unique per task, so
+// the browser can match a row before and after the swap.
+function transitionName(taskId: number): string {
+  return `view-transition-name: task-${taskId}`;
+}
+
 // user id -> name, for showing owners. Only passed for family to-do
 // lists: private lists and collections don't show owners.
 export type OwnerNames = Map<number, string>;
@@ -70,6 +89,18 @@ export const OwnerButton: FC<{
   </form>
 );
 
+// Who ticked a done task off, on a family to-do list. Nothing if nobody
+// was recorded (some tasks done before it was).
+const DoneByTag: FC<{ task: TaskRow; ownerNames: OwnerNames }> = ({
+  task,
+  ownerNames,
+}) =>
+  task.done_by === null ? null : (
+    <span class="done-by">
+      done by {ownerNames.get(task.done_by) ?? `user ${task.done_by}`}
+    </span>
+  );
+
 const TaskRowItem: FC<{
   task: TaskRow;
   showDone: boolean;
@@ -85,16 +116,24 @@ const TaskRowItem: FC<{
   if (state === "done") classes.push("done");
   if (state === "snoozed") classes.push("snoozed");
   return (
-    <li class={classes.join(" ")} data-id={task.id}>
-      <span class="drag" aria-label="reorder">
-        ⋮⋮
-      </span>
+    <li
+      class={classes.join(" ")}
+      data-id={task.id}
+      style={transitionName(task.id)}
+    >
+      {state === "done" ? (
+        <span class="drag-space" />
+      ) : (
+        <span class="drag" aria-label="reorder">
+          ⋮⋮
+        </span>
+      )}
       <button
         class="check"
         aria-label={task.done === 1 ? "mark not done" : "mark done"}
         hx-post={`/tasks/${task.id}/toggle?${stateParams}`}
-        hx-target="#tasks-area"
-        hx-swap="outerHTML"
+        hx-target={`#${TASKS_AREA_ID}`}
+        hx-swap={TICK_SWAP}
       >
         {task.done === 1 ? "✓" : "○"}
       </button>
@@ -104,12 +143,17 @@ const TaskRowItem: FC<{
       {state === "snoozed" && (
         <span class="snooze-until">snoozed until {task.snooze_until}</span>
       )}
-      {ownerNames && <OwnerTag task={task} ownerNames={ownerNames} />}
+      {ownerNames &&
+        (state === "done" ? (
+          <DoneByTag task={task} ownerNames={ownerNames} />
+        ) : (
+          <OwnerTag task={task} ownerNames={ownerNames} />
+        ))}
       {task.due_date ? <span class="due">{task.due_date}</span> : null}
       <button
         class="danger"
         hx-post={`/tasks/${task.id}/delete?${stateParams}`}
-        hx-target="#tasks-area"
+        hx-target={`#${TASKS_AREA_ID}`}
         hx-swap="outerHTML"
       >
         delete
@@ -128,65 +172,88 @@ function toggleHref(
   return `?show_done=${nextDone ? 1 : 0}&show_snoozed=${nextSnoozed ? 1 : 0}`;
 }
 
+// The list page's tasks: the active (and, if shown, snoozed) ones, which
+// can be dragged; then the done section, "done this week" or with
+// show_done every task ever completed ("completed"), newest first, not
+// draggable; then the show/hide links. "show completed" is only offered
+// when there is more to show than this week's.
 export const TasksFragment: FC<{
   listId: number;
+  // Not done: active, then snoozed if shown.
   tasks: TaskRow[];
+  // Done: this week's, or every one with showDone.
+  doneTasks: TaskRow[];
   showDone: boolean;
   showSnoozed: boolean;
-  hasDone: boolean;
+  // Completed before this week.
+  hasOlderDone: boolean;
   hasSnoozed: boolean;
   today: string;
-  // Set for family to-do lists, whose rows show each task's owner.
+  // Set for family to-do lists, whose rows show each task's owner, and
+  // done rows who ticked them off.
   ownerNames: OwnerNames | null;
 }> = ({
   tasks,
+  doneTasks,
   showDone,
   showSnoozed,
-  hasDone,
+  hasOlderDone,
   hasSnoozed,
   today,
   ownerNames,
-}) => (
-  <div id="tasks-area">
-    {tasks.length === 0 ? (
-      <p class="empty">No tasks yet.</p>
-    ) : (
-      <ul class="tasks" data-sortable="tasks" data-reorder-url="/tasks/order">
-        {tasks.map((t) => (
-          <TaskRowItem
-            task={t}
-            showDone={showDone}
-            showSnoozed={showSnoozed}
-            today={today}
-            ownerNames={ownerNames}
-          />
-        ))}
-      </ul>
-    )}
-    {(hasSnoozed || showSnoozed || hasDone || showDone) && (
-      <p class="toggles">
-        {(hasSnoozed || showSnoozed) && (
-          <a href={toggleHref("snoozed", showDone, showSnoozed)}>
-            {showSnoozed ? "hide snoozed" : "show snoozed"}
-          </a>
-        )}
-        {(hasDone || showDone) && (
-          <a href={toggleHref("done", showDone, showSnoozed)}>
-            {showDone ? "hide completed" : "show completed"}
-          </a>
-        )}
-      </p>
-    )}
-  </div>
-);
+}) => {
+  const row = (t: TaskRow) => (
+    <TaskRowItem
+      task={t}
+      showDone={showDone}
+      showSnoozed={showSnoozed}
+      today={today}
+      ownerNames={ownerNames}
+    />
+  );
+  return (
+    <div id={TASKS_AREA_ID}>
+      {tasks.length > 0 ? (
+        <ul class="tasks" data-sortable="tasks" data-reorder-url="/tasks/order">
+          {tasks.map(row)}
+        </ul>
+      ) : (
+        doneTasks.length === 0 && <p class="empty">No tasks yet.</p>
+      )}
+      {doneTasks.length > 0 && (
+        <section class="done-tasks">
+          <h2>
+            {showDone ? "completed" : "done this week"} ({doneTasks.length})
+          </h2>
+          <ul class="tasks">{doneTasks.map(row)}</ul>
+        </section>
+      )}
+      {(hasSnoozed || showSnoozed || hasOlderDone || showDone) && (
+        <p class="toggles">
+          {(hasSnoozed || showSnoozed) && (
+            <a href={toggleHref("snoozed", showDone, showSnoozed)}>
+              {showSnoozed ? "hide snoozed" : "show snoozed"}
+            </a>
+          )}
+          {(hasOlderDone || showDone) && (
+            <a href={toggleHref("done", showDone, showSnoozed)}>
+              {showDone ? "hide older" : "show completed"}
+            </a>
+          )}
+        </p>
+      )}
+    </div>
+  );
+};
 
 export const ListPage: FC<{
   user: UserRow;
   list: ListRow;
   tasks: TaskRow[];
+  doneTasks: TaskRow[];
   showDone: boolean;
   showSnoozed: boolean;
-  hasDone: boolean;
+  hasOlderDone: boolean;
   hasSnoozed: boolean;
   today: string;
   ownerNames: OwnerNames | null;
@@ -194,9 +261,10 @@ export const ListPage: FC<{
   user,
   list,
   tasks,
+  doneTasks,
   showDone,
   showSnoozed,
-  hasDone,
+  hasOlderDone,
   hasSnoozed,
   today,
   ownerNames,
@@ -214,7 +282,7 @@ export const ListPage: FC<{
     <form
       class="inline"
       hx-post={`/lists/${list.id}/tasks?show_done=${showDone ? 1 : 0}&show_snoozed=${showSnoozed ? 1 : 0}`}
-      hx-target="#tasks-area"
+      hx-target={`#${TASKS_AREA_ID}`}
       hx-swap="outerHTML"
       hx-on--after-request="this.reset(); this.querySelector('input').focus()"
     >
@@ -233,9 +301,10 @@ export const ListPage: FC<{
     <TasksFragment
       listId={list.id}
       tasks={tasks}
+      doneTasks={doneTasks}
       showDone={showDone}
       showSnoozed={showSnoozed}
-      hasDone={hasDone}
+      hasOlderDone={hasOlderDone}
       hasSnoozed={hasSnoozed}
       today={today}
       ownerNames={ownerNames}
@@ -243,19 +312,52 @@ export const ListPage: FC<{
   </Layout>
 );
 
-// One active task on a page that spans lists (/due, /me, /family): tick
-// box, title linking to the edit page, the list's name (unless the page
+// One task on a page that spans lists (/due, /me, /family): tick box,
+// title linking to the edit page, the list's name (unless the page
 // already groups by list), the due date, then `children` as extra actions.
-// Plain form POSTs, so each action lands back on the page.
+// Plain form POSTs, so each action lands back on the page. With `swapId`
+// (/me) the tick box is also an HTMX request that swaps that area, with a
+// view transition, out of the page it's redirected back to; without
+// JavaScript it is the same plain POST.
 export const CrossListRow: FC<
-  PropsWithChildren<{ task: TaskWithListRow; today: string; showList?: boolean }>
-> = ({ task, today, showList = true, children }) => {
-  const isOverdue = task.due_date !== null && task.due_date < today;
+  PropsWithChildren<{
+    task: TaskWithListRow;
+    today: string;
+    showList?: boolean;
+    swapId?: string;
+  }>
+> = ({ task, today, showList = true, swapId, children }) => {
+  const done = task.done === 1;
+  const isOverdue = !done && task.due_date !== null && task.due_date < today;
+  const classes = ["task"];
+  if (done) classes.push("done");
+  if (isOverdue) classes.push("overdue");
+  const swap = swapId
+    ? {
+        "hx-post": `/tasks/${task.id}/toggle`,
+        "hx-target": `#${swapId}`,
+        "hx-select": `#${swapId}`,
+        "hx-swap": TICK_SWAP,
+      }
+    : {};
   return (
-    <li class={isOverdue ? "task overdue" : "task"} data-id={task.id}>
-      <form method="post" action={`/tasks/${task.id}/toggle`} class="row-form">
-        <button type="submit" class="check" aria-label="mark done">
-          ○
+    <li
+      class={classes.join(" ")}
+      data-id={task.id}
+      style={swapId ? transitionName(task.id) : undefined}
+    >
+      <form
+        method="post"
+        action={`/tasks/${task.id}/toggle`}
+        class="row-form"
+        {...swap}
+      >
+        <button
+          type="submit"
+          class="check"
+          aria-label={done ? "mark not done" : "mark done"}
+        >
+          {done ? "✓" : "○"}
         </button>
       </form>
       <a class="title" href={`/tasks/${task.id}/edit`}>
@@ -303,14 +405,18 @@ export const DuePage: FC<{
   </Layout>
 );
 
-// /me: my active tasks grouped by list, my lists first then family lists.
-// Family tasks nobody has picked up are marked and can be taken in one
-// click.
+// /me: my active tasks grouped by list, my lists first then family lists,
+// then what I ticked off this week (hidden when there's nothing). Family
+// tasks nobody has picked up are marked and can be taken in one click.
+// Ticking and unticking swap the whole area, so a row slides between the
+// two parts.
 export const MyTasksPage: FC<{
   user: UserRow;
   tasks: TaskWithListRow[];
+  // Ticked off by me this week, newest first.
+  doneTasks: TaskWithListRow[];
   today: string;
-}> = ({ user, tasks, today }) => {
+}> = ({ user, tasks, doneTasks, today }) => {
   const groups: TaskWithListRow[][] = [];
   for (const t of tasks) {
     const last = groups[groups.length - 1];
@@ -320,38 +426,55 @@ export const MyTasksPage: FC<{
   return (
     <Layout title="my tasks" activePath="/me" user={user}>
       <h1>my tasks</h1>
-      {groups.length === 0 ? (
-        <p class="empty">Nothing on your plate.</p>
-      ) : (
-        groups.map((g) => {
-          const first = g[0]!;
-          const family = first.list_user_id === null;
-          return (
-            <section class="my-list">
-              <h2>
-                <a href={`/lists/${first.list_id}`}>{first.list_name}</a>
-                {family && <span class="family-tag">family</span>}
-              </h2>
-              <ul class="due-list">
-                {g.map((t) => (
-                  <CrossListRow task={t} today={today} showList={false}>
-                    {family && t.owner_id === null && (
-                      <>
-                        <span class="owner none">no owner</span>
-                        <OwnerButton
-                          task={t}
-                          ownerId={user.id}
-                          label="take it"
-                        />
-                      </>
-                    )}
-                  </CrossListRow>
-                ))}
-              </ul>
-            </section>
-          );
-        })
-      )}
+      <div id={MY_TASKS_AREA_ID}>
+        {groups.length === 0 ? (
+          <p class="empty">Nothing on your plate.</p>
+        ) : (
+          groups.map((g) => {
+            const first = g[0]!;
+            const family = first.list_user_id === null;
+            return (
+              <section class="my-list">
+                <h2>
+                  <a href={`/lists/${first.list_id}`}>{first.list_name}</a>
+                  {family && <span class="family-tag">family</span>}
+                </h2>
+                <ul class="due-list">
+                  {g.map((t) => (
+                    <CrossListRow
+                      task={t}
+                      today={today}
+                      showList={false}
+                      swapId={MY_TASKS_AREA_ID}
+                    >
+                      {family && t.owner_id === null && (
+                        <>
+                          <span class="owner none">no owner</span>
+                          <OwnerButton
+                            task={t}
+                            ownerId={user.id}
+                            label="take it"
+                          />
+                        </>
+                      )}
+                    </CrossListRow>
+                  ))}
+                </ul>
+              </section>
+            );
+          })
+        )}
+        {doneTasks.length > 0 && (
+          <section class="done-this-week">
+            <h2>done this week ({doneTasks.length})</h2>
+            <ul class="due-list">
+              {doneTasks.map((t) => (
+                <CrossListRow task={t} today={today} swapId={MY_TASKS_AREA_ID} />
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
     </Layout>
   );
 };
